@@ -215,7 +215,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               ) : null}
 
               {visible.subscriptionUsage && props.showSubscriptionUsage ? (
-                <ThreadDetailsSubscriptionUsage environmentId={props.environmentId} />
+                <ThreadDetailsSubscriptionUsage
+                  environmentId={props.environmentId}
+                  manageAccounts
+                />
               ) : null}
 
               {props.gitCwd && (show.branch || show.git) ? (

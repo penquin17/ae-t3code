@@ -6,6 +6,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import { AetheriaBackendComposition } from "./aetheria/backendComposition.ts";
 // AETHERIA-IP:IP-11 the Backend service and the status method's handler, for the handler-map entry
 import { AETHERIA_WS_METHODS } from "@t3tools/aetheria-contracts";
+import { readSubscriptionAccountProfile } from "@t3tools/aetheria-server";
 import { AetheriaBackend } from "./aetheria/aetheriaBackend.ts";
 import { compositionStatus as aetheriaCompositionStatus } from "./aetheria/aetheriaRpc.ts";
 import { backendDigestRefusal } from "./aetheria/connectionGate.ts";
@@ -20,6 +21,10 @@ import * as AetheriaDeliverables from "./aetheria/deliverablesRpc.ts";
 // AETHERIA-IP:IP-56 the jobs view and the usage read's client methods (Aetheria-owned); the actor comes from the connection
 import * as AetheriaJobs from "./aetheria/jobsRpc.ts";
 import * as AetheriaUsage from "./aetheria/usageRpc.ts";
+import {
+  makeSubscriptionAccountsRpc,
+  startLocalSubscriptionSignIn,
+} from "./aetheria/subscriptionAccountsRpc.ts";
 // AETHERIA-IP:IP-60 the declared region registry's client methods and the subscribeThread observer (Aetheria-owned); the principal comes from the connection
 import * as AetheriaRegions from "./aetheria/regionsRpc.ts";
 // AETHERIA-IP:IP-65 the goal strip's and the workflow runs' client methods (Aetheria-owned); the actor comes from the connection
@@ -1497,6 +1502,12 @@ export const layerWsRpc = (
       const aetheriaBackend = yield* Effect.serviceOption(AetheriaBackend);
       // AETHERIA-IP:IP-22 the connection's actor (session id, granted scopes, authentication time); never read from a payload
       const aetheriaActor = yield* AetheriaHumanControl.connectionActor(currentSession);
+      const aetheriaSubscriptionAccounts = makeSubscriptionAccountsRpc({
+        stateRoot: process.env.AETHERIA_STATE_ROOT,
+        defaultAgentDir: process.env.AETHERIA_PI_AGENT_DIR,
+        profileReader: { readProfile: readSubscriptionAccountProfile },
+        startSignIn: startLocalSubscriptionSignIn,
+      });
       const connectionScope = requestScope ?? (yield* Scope.Scope);
       // AETHERIA-IP:IP-60 the connection's handle on the region registry, bound to the authenticated principal; its finalizer drops the connection's client on disconnect
       // It belongs to the request's scope (`connectionScope`), not to this layer's: `Effect.provide` closes the layer's scope as soon as the handlers are built
@@ -3503,6 +3514,10 @@ export const layerWsRpc = (
           AetheriaJobs.jobsKill(aetheriaBackend, aetheriaActor, input),
         [AETHERIA_WS_METHODS.usageRead]: (input) =>
           AetheriaUsage.usageRead(aetheriaBackend, aetheriaActor, input),
+        [AETHERIA_WS_METHODS.subscriptionAccountsRead]: (input) =>
+          aetheriaSubscriptionAccounts.read(aetheriaActor, input),
+        [AETHERIA_WS_METHODS.subscriptionAccountsChange]: (input) =>
+          aetheriaSubscriptionAccounts.change(aetheriaActor, input),
         // AETHERIA-IP:IP-60 the declared region registry (M10 step 23). T3 authorizes the read scope before these run (IP-58); each handler re-reads the device session on every call and the state binds the client to this connection's principal
         [AETHERIA_WS_METHODS.regionsReport]: (input) =>
           AetheriaRegions.regionsReport(aetheriaRegionConnection, aetheriaActor, input),

@@ -113,12 +113,25 @@ const makePiSpawner = Effect.fnUntraced(function* (
   return { spawner, launches, pendingCommand };
 });
 
-const create = (config: Partial<PiSettings> = {}, enabled = true) =>
+const create = (
+  config: Partial<PiSettings> = {},
+  enabled = true,
+  profile?: { id: string; sessions: string },
+) =>
   PiDriver.create({
-    instanceId: ProviderInstanceId.make("pi-workspace-test"),
+    instanceId: ProviderInstanceId.make(profile?.id ?? "pi-workspace-test"),
     displayName: "My Pi",
     accentColor: "#abcdef",
-    environment: [{ name: "PI_CODING_AGENT_DIR", value: "/isolated-pi", sensitive: false }],
+    environment: [
+      {
+        name: "PI_CODING_AGENT_DIR",
+        value: `/isolated-pi${profile ? `-${profile.id}` : ""}`,
+        sensitive: false,
+      },
+      ...(profile
+        ? [{ name: "PI_CODING_AGENT_SESSION_DIR", value: profile.sessions, sensitive: false }]
+        : []),
+    ],
     enabled,
     config: { ...PiDriver.defaultConfig(), binaryPath: "custom-pi", ...config },
   });
@@ -180,6 +193,25 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
           ["--offline"],
         );
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("groups isolated Pi profiles only when they share explicit session storage", () =>
+    Effect.gen(function* () {
+      const { spawner } = yield* makePiSpawner();
+      const make = (id: string, sessions: string, launchArgs = "") =>
+        create({ launchArgs }, true, { id, sessions });
+      const [personal, work, separate, overridden, relative] = yield* Effect.all([
+        make("personal", "/shared-sessions"),
+        make("work", "/shared-sessions"),
+        make("separate", "/other-sessions"),
+        make("overridden", "/shared-sessions", "--session-dir=/elsewhere"),
+        make("relative", "shared-sessions"),
+      ]).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      assert.deepEqual(personal.continuationIdentity, work.continuationIdentity);
+      assert.notDeepEqual(personal.continuationIdentity, separate.continuationIdentity);
+      assert.notDeepEqual(personal.continuationIdentity, overridden.continuationIdentity);
+      assert.notDeepEqual(personal.continuationIdentity, relative.continuationIdentity);
     }).pipe(Effect.scoped),
   );
 

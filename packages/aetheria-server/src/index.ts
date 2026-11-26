@@ -20,6 +20,7 @@ export {
   PROVIDERS_BACKEND_ID,
   createProvidersBackendRegistration,
   providersBackendModuleRow,
+  readSubscriptionAccountProfile,
   type ProvidersMode,
   type ProvidersRegistrationOptions,
 } from "./providers.ts";

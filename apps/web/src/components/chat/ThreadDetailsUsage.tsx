@@ -26,6 +26,10 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { formatContextWindowCompactionMessage } from "./ContextWindowMeter.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import {
+  SubscriptionAccountControls,
+  useSubscriptionAccounts,
+} from "./SubscriptionAccountControls";
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: "Ahead of pace",
@@ -97,14 +101,20 @@ const SUBSCRIPTIONS = [
 
 export function ThreadDetailsSubscriptionUsage({
   environmentId,
+  manageAccounts = false,
 }: {
   readonly environmentId: string;
+  readonly manageAccounts?: boolean;
 }) {
+  const accounts = useSubscriptionAccounts(environmentId, manageAccounts);
   const transport = useUsageTransport();
   const { view, refreshing, refresh } = useSuppliedRead({
     environmentId,
     resetKey: environmentId,
-    read: () => transport.read({ environmentId }),
+    read: () =>
+      manageAccounts
+        ? Promise.resolve({ ok: true, value: { readings: [], routes: [] } })
+        : transport.read({ environmentId }),
     parse: parseUsage,
   });
   const nowMinute = useNowMinute();
@@ -116,18 +126,42 @@ export function ThreadDetailsSubscriptionUsage({
       title="Subscription usage"
       separated={false}
       actions={
-        <Button size="xs" variant="ghost" disabled={refreshing} onClick={() => void refresh()}>
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={manageAccounts ? accounts.refreshing : refreshing}
+          onClick={() => void (manageAccounts ? accounts.refresh() : refresh())}
+        >
           Refresh<span className="sr-only"> subscription usage</span>
         </Button>
       }
     >
       <div className="grid grid-cols-[minmax(0,max-content)_minmax(1rem,1fr)_auto] gap-x-3 text-xs">
         {SUBSCRIPTIONS.map((provider) => {
-          const reading =
-            view.tag === "read"
+          const reading = manageAccounts
+            ? accounts.view.tag === "read"
+              ? accounts.view.value.find((item) => item.active && item.provider === provider.id)
+                  ?.reading
+              : undefined
+            : view.tag === "read"
               ? view.value.readings.find((entry) => entry.provider === provider.id)
               : undefined;
-          if (!reading) return null;
+          const controls = manageAccounts ? (
+            <SubscriptionAccountControls
+              provider={provider.id}
+              label={provider.label}
+              state={accounts}
+            />
+          ) : null;
+          const unavailable = controls ? (
+            <div key={provider.id} className="col-span-3 grid grid-cols-subgrid gap-y-2 py-2">
+              {controls}
+              <p className="col-span-3 text-muted-foreground">
+                {accounts.refreshing ? "Reading usage…" : "Usage unavailable"}
+              </p>
+            </div>
+          ) : null;
+          if (!reading) return unavailable;
           const windows = provider.windows.flatMap(({ id, label }) => {
             const window = reading.windows.find((entry) => entry.id === id);
             if (typeof window?.usedPercent !== "number") return [];
@@ -135,79 +169,91 @@ export function ThreadDetailsSubscriptionUsage({
             if (resetTime <= now) return [];
             return [{ id, label, used: window.usedPercent, resetsAt: window.resetsAt, resetTime }];
           });
-          if (windows.length === 0) return null;
+          if (windows.length === 0) return unavailable;
           const note = readingView(reading).note;
           return (
-            <Tooltip key={provider.id}>
-              <TooltipTrigger
-                render={
-                  <div
-                    role="group"
-                    aria-label={`${provider.label} usage`}
-                    tabIndex={0}
-                    className="col-span-3 grid cursor-default grid-cols-subgrid items-center gap-y-1.5 rounded-lg px-2.5 py-1.5 outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-foreground/5"
-                  />
-                }
-              >
-                <div className="col-span-3 flex items-center justify-between gap-2 font-medium">
-                  <span>{provider.label}</span>
-                  {reading.status === "stale" ? (
-                    <span className="text-muted-foreground">Stale</span>
-                  ) : null}
-                </div>
-                {windows.map(({ id, label, used }) => (
-                  <div key={id} className="col-span-3 grid grid-cols-subgrid items-center">
-                    <span className="text-muted-foreground">{label}</span>
-                    <span
-                      aria-hidden
-                      className="h-[3px] overflow-hidden rounded-full bg-muted-foreground/30"
-                    >
+            <div key={provider.id} className="col-span-3 grid grid-cols-subgrid gap-y-1.5 py-1.5">
+              {controls}
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <div
+                      role="group"
+                      aria-label={`${provider.label} usage`}
+                      tabIndex={0}
+                      className="col-span-3 grid cursor-default grid-cols-subgrid items-center gap-y-1.5 rounded-lg px-2.5 py-1.5 outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-foreground/5"
+                    />
+                  }
+                >
+                  <div className="col-span-3 flex items-center justify-between gap-2 font-medium">
+                    {!manageAccounts && <span>{provider.label}</span>}
+                    {reading.status === "stale" ? (
+                      <span className="text-muted-foreground">Stale</span>
+                    ) : null}
+                  </div>
+                  {windows.map(({ id, label, used }) => (
+                    <div key={id} className="col-span-3 grid grid-cols-subgrid items-center">
+                      <span className="text-muted-foreground">{label}</span>
                       <span
-                        className={cn(
-                          "block h-full rounded-full",
-                          used >= 90 ? "bg-error" : used >= 80 ? "bg-warning" : "bg-foreground/80",
-                        )}
-                        style={{ width: `${Math.min(100, used)}%` }}
-                      />
-                    </span>
-                    <span className="text-end tabular-nums">
-                      {used}%<span className="sr-only"> used</span>
-                    </span>
+                        aria-hidden
+                        className="h-[3px] overflow-hidden rounded-full bg-muted-foreground/30"
+                      >
+                        <span
+                          className={cn(
+                            "block h-full rounded-full",
+                            used >= 90
+                              ? "bg-error"
+                              : used >= 80
+                                ? "bg-warning"
+                                : "bg-foreground/80",
+                          )}
+                          style={{ width: `${Math.min(100, used)}%` }}
+                        />
+                      </span>
+                      <span className="text-end tabular-nums">
+                        {used}%<span className="sr-only"> used</span>
+                      </span>
+                    </div>
+                  ))}
+                </TooltipTrigger>
+                <TooltipPopup side="left" sideOffset={16}>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-medium">{provider.label} usage</span>
+                    <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-muted-foreground">
+                      {windows.map(({ id, label, resetsAt, resetTime }) => (
+                        <div key={id} className="col-span-3 grid grid-cols-subgrid">
+                          <span>{label}:</span>
+                          {resetsAt && resetTime > now ? (
+                            <>
+                              <span className="tabular-nums">
+                                Resets in {formatDuration(resetTime - now)}
+                              </span>
+                              <span className="tabular-nums">
+                                <span aria-hidden>· </span>
+                                <time dateTime={resetsAt}>
+                                  {formatUpcomingTimestamp(resetsAt, timestampFormat, now)}
+                                </time>
+                              </span>
+                            </>
+                          ) : (
+                            <span className="col-span-2">Reset time not reported</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {reading.label === "fixture" ? <span>Fixture data</span> : null}
+                    {note ? <span>{note}</span> : null}
                   </div>
-                ))}
-              </TooltipTrigger>
-              <TooltipPopup side="left" sideOffset={16}>
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-medium">{provider.label} usage</span>
-                  <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-muted-foreground">
-                    {windows.map(({ id, label, resetsAt, resetTime }) => (
-                      <div key={id} className="col-span-3 grid grid-cols-subgrid">
-                        <span>{label}:</span>
-                        {resetsAt && resetTime > now ? (
-                          <>
-                            <span className="tabular-nums">
-                              Resets in {formatDuration(resetTime - now)}
-                            </span>
-                            <span className="tabular-nums">
-                              <span aria-hidden>· </span>
-                              <time dateTime={resetsAt}>
-                                {formatUpcomingTimestamp(resetsAt, timestampFormat, now)}
-                              </time>
-                            </span>
-                          </>
-                        ) : (
-                          <span className="col-span-2">Reset time not reported</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  {reading.label === "fixture" ? <span>Fixture data</span> : null}
-                  {note ? <span>{note}</span> : null}
-                </div>
-              </TooltipPopup>
-            </Tooltip>
+                </TooltipPopup>
+              </Tooltip>
+            </div>
           );
         })}
+        {manageAccounts && accounts.error && (
+          <p className="col-span-3" role="alert">
+            {accounts.error}
+          </p>
+        )}
       </div>
     </ThreadDetailsSection>
   );

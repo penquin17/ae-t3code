@@ -14,6 +14,10 @@ import type { Reply } from "../jobs/reply";
 import { over, ratio, resolveColor, surfaceBehind } from "../../measure";
 import { UsagePanel } from "./UsagePanel";
 import { ThreadDetailsSubscriptionUsage } from "../../../components/chat/ThreadDetailsUsage";
+import {
+  SubscriptionAccountControls,
+  type useSubscriptionAccounts,
+} from "../../../components/chat/SubscriptionAccountControls";
 import { UNAVAILABLE_USAGE, UsageTransportContext, type UsageTransport } from "./transport";
 
 type Mode = "light" | "dark";
@@ -173,6 +177,7 @@ it("groups weekly quotas and shows each window's reset on provider hover", async
   const codex = screen.getByRole("group", { name: "Codex usage" });
   await expect.element(claude.getByText("Fable 7d")).toBeVisible();
   expect(claude.getByText("5h").query()).toBeNull();
+  expect(page.getByText("Resets in 1h 0m").query()).toBeNull();
   await userEvent.hover(claude);
   await expect.element(page.getByText("Resets in 1h 0m")).toBeVisible();
   await expect.element(page.getByText("Resets in 2h 15m")).toBeVisible();
@@ -180,6 +185,44 @@ it("groups weekly quotas and shows each window's reset on provider hover", async
   await userEvent.hover(codex);
   await expect.element(page.getByText("Resets in 3h 0m")).toBeVisible();
   await expect.element(page.getByText("Fable 7d:", { exact: true })).not.toBeInTheDocument();
+});
+
+it("switches only the chosen provider and keeps sign-in pending accounts unavailable", async () => {
+  const update = vi.fn(async () => ({}));
+  const state: ReturnType<typeof useSubscriptionAccounts> = {
+    view: {
+      tag: "read",
+      value: [
+        { id: "a", provider: "anthropic", label: "Personal", active: true, ready: true },
+        { id: "b", provider: "anthropic", label: "Work", active: false, ready: true },
+        { id: "pending", provider: "anthropic", label: "Pending", active: false, ready: false },
+        { id: "codex", provider: "openai-codex", label: "Default", active: true, ready: true },
+      ],
+    },
+    refreshing: false,
+    refresh: async () => ({ tag: "reading" }),
+    canChange: true,
+    busy: false,
+    error: undefined,
+    update,
+  };
+  await using screen = await render(
+    <>
+      <SubscriptionAccountControls provider="anthropic" label="Claude" state={state} />
+      <SubscriptionAccountControls provider="openai-codex" label="Codex" state={state} />
+    </>,
+  );
+  const claude = screen.getByRole("combobox", { name: "Claude account" });
+  await expect.element(claude.getByRole("option", { name: "Pending" })).toBeDisabled();
+  await userEvent.selectOptions(claude, "b");
+  await vi.waitFor(() =>
+    expect(update.mock.calls).toEqual([[{ action: "select", provider: "anthropic", id: "b" }]]),
+  );
+  await expect
+    .element(screen.getByRole("combobox", { name: "Codex account" }))
+    .toHaveValue("codex");
+  await userEvent.click(screen.getByRole("button", { name: "Manage Claude accounts" }));
+  await expect.element(page.getByRole("dialog", { name: "Manage Claude accounts" })).toBeVisible();
 });
 
 describe("with no connection", () => {

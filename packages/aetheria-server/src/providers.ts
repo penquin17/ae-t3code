@@ -58,6 +58,34 @@ export type ProvidersMode =
     }
   | { readonly mode: "fixture"; readonly script?: FxAvScript };
 
+export async function readSubscriptionAccountProfile(input: {
+  readonly provider: "anthropic" | "openai-codex";
+  readonly agentDir: string;
+  readonly includeUsage?: boolean;
+}) {
+  const { provider, agentDir } = input;
+  const auth = createPiAuthPort({ agentDir });
+  let ready = false;
+  try {
+    const meta = await auth.credentialMeta(provider);
+    ready = meta.configured && meta.kind === "oauth";
+  } catch {
+    return { ready: false };
+  } finally {
+    await auth.dispose();
+  }
+  if (!ready || !input.includeUsage) return { ready };
+  const availability = createProductionAvailability({ agentDir, clock: { now: Date.now } });
+  try {
+    const reading = (await availability.usage(provider)).find((item) => item.provider === provider);
+    return { ready, ...(reading === undefined ? {} : { reading }) };
+  } catch {
+    return { ready };
+  } finally {
+    await availability.dispose();
+  }
+}
+
 const AGENT_DIR_REFUSED =
   "providers: the isolated agent directory was refused (invalid-agent-dir); credential and usage adapters are off and every route answers unknown / service-unavailable";
 

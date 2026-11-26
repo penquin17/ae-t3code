@@ -1,4 +1,4 @@
-// User-wide ~/.pi/agent state makes continuation identity use default instance grouping.
+import * as NodeCrypto from "node:crypto";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { PiSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
@@ -12,6 +12,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { piUsageReader } from "./usage.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
+import { resolvePiLaunchArgs } from "./mcpInjection.ts";
 import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
@@ -98,10 +99,21 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
     const host = yield* ProviderHost.ProviderHost;
     const { cwd } = host.paths;
     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
-    const continuationIdentity = defaultProviderContinuationIdentity({
-      driverKind: DRIVER_KIND,
-      instanceId,
-    });
+    const sessionDirectory = processEnv.PI_CODING_AGENT_SESSION_DIR?.trim();
+    const launch = resolvePiLaunchArgs(config.launchArgs);
+    // Opt in per instance; a launch-argument override makes the environment path unreliable.
+    const sharesSessionDirectory =
+      environment.some((entry) => entry.name === "PI_CODING_AGENT_SESSION_DIR") &&
+      !!sessionDirectory &&
+      pathService.isAbsolute(sessionDirectory) &&
+      launch.ok &&
+      !launch.args.includes("--session-dir");
+    const continuationIdentity = sharesSessionDirectory
+      ? {
+          driverKind: DRIVER_KIND,
+          continuationKey: `pi:sessions:${NodeCrypto.createHash("sha256").update(pathService.resolve(sessionDirectory)).digest("hex")}`,
+        }
+      : defaultProviderContinuationIdentity({ driverKind: DRIVER_KIND, instanceId });
     const stampIdentity = withInstanceIdentity({
       instanceId,
       displayName,

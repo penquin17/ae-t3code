@@ -86,6 +86,15 @@ import {
   RegionsReportResult,
 } from "./regionsOperations.ts";
 import { ClientUsageReadPayload, ClientUsageReadResult } from "./usageOperations.ts";
+import {
+  SubscriptionAccountsChangePayload,
+  SubscriptionAccountsChangeResult,
+  SubscriptionAccountsError,
+  SubscriptionAccountsReadPayload,
+  SubscriptionAccountsReadResult,
+} from "./subscriptionAccountOperations.ts";
+
+export * from "./subscriptionAccountOperations.ts";
 
 export const AETHERIA_WS_METHODS = {
   compositionStatus: "aetheria.composition.status",
@@ -120,6 +129,9 @@ export const AETHERIA_WS_METHODS = {
   jobsKill: "aetheria.jobs.kill",
   // M10 step 18 (D14, XC-11): the providers' usage and the route availability of a root's children (a read, `orchestration:read`).
   usageRead: "aetheria.usage.read",
+  // Subscription profile metadata and actions: both account-panel RPCs use the providers-manage scope.
+  subscriptionAccountsRead: "aetheria.subscriptionAccounts.read",
+  subscriptionAccountsChange: "aetheria.subscriptionAccounts.change",
   // M10 step 23 (D17, XC-19): the declared region registry. `report` replaces this client's mounted-region set; `read` returns this connection's own stored client. Both are `orchestration:read`: they change only the caller's own record.
   regionsReport: "aetheria.regions.report",
   regionsRead: "aetheria.regions.read",
@@ -312,6 +324,24 @@ const AetheriaUsageRpcGroup = RpcGroup.make(AetheriaUsageReadRpc);
 // with the options its Rpc carries, whose default drops an unknown key and accepts the rest (M10 slice-2 `regions-round-trip`). So both Rpcs name `onExcessProperty: "error"`: an unknown key at any depth is refused before
 // the handler runs. The read's payload is an empty struct, which Effect passes through whole even under this option, so its own check (regionsOperations.ts) refuses any key: the read is exact-empty at the wire too (review 2, F5).
 const STRICT_WIRE = { onExcessProperty: "error" } as const;
+const AetheriaSubscriptionAccountsReadRpc = Rpc.make(AETHERIA_WS_METHODS.subscriptionAccountsRead, {
+  payload: SubscriptionAccountsReadPayload,
+  success: SubscriptionAccountsReadResult,
+  error: SubscriptionAccountsError,
+}).annotate(Rpc.ParseOptions, STRICT_WIRE);
+const AetheriaSubscriptionAccountsChangeRpc = Rpc.make(
+  AETHERIA_WS_METHODS.subscriptionAccountsChange,
+  {
+    payload: SubscriptionAccountsChangePayload,
+    success: SubscriptionAccountsChangeResult,
+    error: SubscriptionAccountsError,
+  },
+).annotate(Rpc.ParseOptions, STRICT_WIRE);
+const AetheriaSubscriptionAccountsRpcGroup = RpcGroup.make(
+  AetheriaSubscriptionAccountsReadRpc,
+  AetheriaSubscriptionAccountsChangeRpc,
+);
+
 const AetheriaRegionsReportRpc = Rpc.make(AETHERIA_WS_METHODS.regionsReport, {
   payload: RegionsReportPayload,
   success: RegionsReportResult,
@@ -378,6 +408,7 @@ export const AetheriaRpcGroup = RpcGroup.make(AetheriaCompositionStatusRpc)
   .merge(AetheriaDeliverablesRpcGroup)
   .merge(AetheriaJobsRpcGroup)
   .merge(AetheriaUsageRpcGroup)
+  .merge(AetheriaSubscriptionAccountsRpcGroup)
   .merge(AetheriaRegionsRpcGroup)
   .merge(AetheriaGoalsRpcGroup)
   .merge(AetheriaInspectRpcGroup);
