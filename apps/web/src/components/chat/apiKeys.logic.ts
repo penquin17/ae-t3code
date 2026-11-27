@@ -10,7 +10,6 @@ import {
   type ApiKeyReference,
   type ApiKeyView,
   type ApiKeysChangePayload,
-  type ApiKeysChangeResult,
 } from "@t3tools/aetheria-contracts";
 import * as Schema from "effect/Schema";
 
@@ -124,8 +123,11 @@ export function modelLimitText(
   return until ? `${allowance} · resets ${until}` : allowance;
 }
 
-/** The outcome of Check access, such as `3 available · 41 not in tier · 1 failed`; zero parts are left out. */
-export function checkSummary(checked: NonNullable<ApiKeysChangeResult["checked"]>): string {
+/**
+ * Check access progress or outcome, such as `Checking 4 of 22 · 2 available` or
+ * `3 available · 41 not in tier · 1 failed`; zero parts are left out.
+ */
+export function checkSummary(checked: NonNullable<ApiKeyView["accessCheck"]>): string {
   const parts = [
     [checked.available, "available"],
     [checked.notInTier, "not in tier"],
@@ -133,6 +135,9 @@ export function checkSummary(checked: NonNullable<ApiKeysChangeResult["checked"]
     [checked.failed, "failed"],
   ] as const;
   const shown = parts.filter(([count]) => count > 0).map(([count, text]) => `${count} ${text}`);
+  if (checked.state === "running") {
+    return [`Checking ${checked.done} of ${checked.total}`, ...shown].join(" · ");
+  }
   return shown.length > 0 ? shown.join(" · ") : "No models checked";
 }
 

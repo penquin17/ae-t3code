@@ -486,6 +486,18 @@ const sameLimit = (left: ApiKeyExhaustion, right: ApiKeyExhaustion) =>
   left.model === right.model &&
   left.quotaId === right.quotaId;
 
+/**
+ * A model limit as it must be recorded for one request. Google names the model it resolved, so a limit hit
+ * through an alias such as `gemini-pro-latest` arrives as `gemini-3.1-pro`; it is filed under both names.
+ */
+export function exhaustionsForRequest<
+  T extends { readonly scope: string; readonly model?: string },
+>(exhausted: T, requestedModel: string): T[] {
+  if (exhausted.scope !== "model" || exhausted.model === undefined) return [exhausted];
+  if (exhausted.model === requestedModel) return [exhausted];
+  return [exhausted, { ...exhausted, model: requestedModel }];
+}
+
 export function recordApiKeyExhaustion(
   stateRoot: string,
   entry: ApiKeyExhaustion,

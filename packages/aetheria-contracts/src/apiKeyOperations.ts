@@ -126,8 +126,21 @@ export const ApiKeyView = Schema.Struct({
     }),
   ),
   models: Schema.Array(ApiKeyModelView),
-  /** When Check access last ran over this key's models. */
+  /** When Check access last finished over this key's models. */
   accessCheckedAt: Schema.optionalKey(Text(40)),
+  /** The current or last Check access on this server; it runs in the background, one model at a time. */
+  accessCheck: Schema.optionalKey(
+    Schema.Struct({
+      state: Schema.Literals(["running", "done"]),
+      done: Count,
+      total: Count,
+      available: Count,
+      notInTier: Count,
+      limited: Count,
+      /** Failed for another reason, such as an overloaded model; their access is unchanged. */
+      failed: Count,
+    }),
+  ),
   modelsCheckedAt: Schema.optionalKey(Text(40)),
   /** Why the last model discovery failed; the earlier list is kept. */
   modelsError: Schema.optionalKey(Text(500)),
@@ -194,8 +207,9 @@ export const ApiKeysChangePayload = Schema.Union([
   /** One small generation with this key and model. It may use quota or cost money. */
   Schema.Struct({ action: Schema.Literal("testModel"), ...KeyReference, model: ApiKeyModelId }),
   /**
-   * Tests every model Pi can use on this key, re-checking known limits too. A model outside the tier is
-   * refused at no cost; each included model uses one small request.
+   * Starts testing every model Pi can use on this key in the background, re-checking known limits too.
+   * A model outside the tier is refused at no cost; each included model uses one small request. Progress
+   * is read from the key's `accessCheck`; a second start while one runs is accepted and does nothing.
    */
   Schema.Struct({ action: Schema.Literal("checkAccess"), ...KeyReference }),
   /** Forgets confirmed limits on this key, or on one of its models. */
@@ -207,20 +221,11 @@ export const ApiKeysChangePayload = Schema.Union([
 ]);
 export type ApiKeysChangePayload = typeof ApiKeysChangePayload.Type;
 
-/** `keyId` names the key an `add` created; `tested` is a `testModel` outcome; `checked` a `checkAccess` summary. */
+/** `keyId` names the key an `add` created; `tested` is a `testModel` outcome. */
 export const ApiKeysChangeResult = Schema.Struct({
   keyId: Schema.optionalKey(ApiKeyId),
   tested: Schema.optionalKey(
     Schema.Struct({ ok: Schema.Boolean, reason: Schema.optionalKey(Text(500)) }),
-  ),
-  checked: Schema.optionalKey(
-    Schema.Struct({
-      available: Count,
-      notInTier: Count,
-      limited: Count,
-      /** Failed for another reason, such as an overloaded model; their access is unchanged. */
-      failed: Count,
-    }),
   ),
 });
 export type ApiKeysChangeResult = typeof ApiKeysChangeResult.Type;

@@ -193,14 +193,35 @@ describe("modelLimitText", () => {
 });
 
 describe("checkSummary", () => {
+  const done = (counts: {
+    available: number;
+    notInTier: number;
+    limited: number;
+    failed: number;
+  }) => ({ state: "done", done: 0, total: 0, ...counts }) as const;
   it("lists the outcomes that happened and omits zero parts", () => {
-    expect(checkSummary({ available: 3, notInTier: 41, limited: 0, failed: 1 })).toBe(
+    expect(checkSummary(done({ available: 3, notInTier: 41, limited: 0, failed: 1 }))).toBe(
       "3 available · 41 not in tier · 1 failed",
     );
-    expect(checkSummary({ available: 0, notInTier: 0, limited: 2, failed: 0 })).toBe("2 limited");
-    expect(checkSummary({ available: 0, notInTier: 0, limited: 0, failed: 0 })).toBe(
+    expect(checkSummary(done({ available: 0, notInTier: 0, limited: 2, failed: 0 }))).toBe(
+      "2 limited",
+    );
+    expect(checkSummary(done({ available: 0, notInTier: 0, limited: 0, failed: 0 }))).toBe(
       "No models checked",
     );
+  });
+  it("shows progress while the check runs", () => {
+    expect(
+      checkSummary({
+        state: "running",
+        done: 4,
+        total: 22,
+        available: 2,
+        notInTier: 2,
+        limited: 0,
+        failed: 0,
+      }),
+    ).toBe("Checking 4 of 22 · 2 available · 2 not in tier");
   });
 });
 

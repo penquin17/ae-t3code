@@ -1,4 +1,4 @@
-import type { ApiKeyModelView, ApiKeysChangeResult, ApiKeyView } from "@t3tools/aetheria-contracts";
+import type { ApiKeyModelView, ApiKeyView } from "@t3tools/aetheria-contracts";
 import { ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -39,27 +39,20 @@ export function ApiKeyModelsPopover({
   const { usable, notUsable } = groupModels(apiKey.models);
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [checked, setChecked] = useState<ApiKeysChangeResult["checked"]>();
+  // The server runs the check in the background and reports progress on the key, so it survives a reload.
+  const check = apiKey.accessCheck;
+  const checking = check?.state === "running";
   const checkedLine = [
-    checked ? checkSummary(checked) : null,
-    apiKey.accessCheckedAt
+    check ? checkSummary(check) : null,
+    !checking && apiKey.accessCheckedAt
       ? `Checked ${formatUntil(apiKey.accessCheckedAt) || apiKey.accessCheckedAt}`
       : null,
   ]
     .filter((part) => part !== null)
     .join(" · ");
 
-  async function checkAccess() {
-    setChecking(true);
-    setChecked(undefined);
-    const result = await state.update({
-      action: "checkAccess",
-      provider: providerId,
-      id: apiKey.id,
-    });
-    setChecked(result?.checked);
-    setChecking(false);
+  function checkAccess() {
+    void state.update({ action: "checkAccess", provider: providerId, id: apiKey.id });
   }
 
   return (
@@ -97,7 +90,7 @@ export function ApiKeyModelsPopover({
               variant="outline"
               title={CHECK_ACCESS_WARNING}
               disabled={checking || state.busy || !state.canChange || usable.length === 0}
-              onClick={() => void checkAccess()}
+              onClick={checkAccess}
             >
               {checking ? "Checking…" : "Check access"}
             </Button>

@@ -605,12 +605,24 @@ it.effect(
             model: "gemini-2.5-pro",
           });
           const before = calls.length;
+          // The check runs in the background: the reply comes at once, before any model is tested.
           const first = yield* rpc.change(scoped, {
             action: "checkAccess",
             provider: "google",
             id: keyId,
           });
-          assert.deepEqual(first.checked, { available: 1, notInTier: 1, limited: 0, failed: 1 });
+          assert.deepEqual(first, {});
+          yield* rpc.awaitAccessChecks();
+          const { state, ...counts } = (yield* read(rpc)).providers[0]!.keys[0]!.accessCheck!;
+          assert.equal(state, "done");
+          assert.deepEqual(counts, {
+            done: 3,
+            total: 3,
+            available: 1,
+            notInTier: 1,
+            limited: 0,
+            failed: 1,
+          });
           const tested = calls
             .slice(before)
             .filter((call) => call.url.includes(":generateContent"));
@@ -645,12 +657,9 @@ it.effect(
           assert.isFalse("until" in key.limits[0]!);
           assert.equal(key.accessCheckedAt, new Date(NOW).toISOString());
 
-          const second = yield* rpc.change(scoped, {
-            action: "checkAccess",
-            provider: "google",
-            id: keyId,
-          });
-          assert.deepEqual(second.checked, { available: 3, notInTier: 0, limited: 0, failed: 0 });
+          yield* rpc.change(scoped, { action: "checkAccess", provider: "google", id: keyId });
+          yield* rpc.awaitAccessChecks();
+          assert.equal((yield* read(rpc)).providers[0]!.keys[0]!.accessCheck?.available, 3);
           key = (yield* read(rpc)).providers[0]!.keys[0]!;
           assert.deepEqual(
             key.models.map((model) => model.access),
@@ -691,6 +700,32 @@ it.effect(
           const key = (yield* read(rpc)).providers[0]!.keys[0]!;
           assert.equal(key.models[0]!.access, "available");
           assert.deepEqual(key.limits, []);
+        }),
+    ),
+);
+
+// Live, 2026-11-27: a test of the alias gemini-pro-latest was refused with a limit on gemini-3.1-pro.
+it.effect(
+  "a limit Google names by the resolved model is also filed under the alias that was asked for",
+  () =>
+    withRpc(
+      {
+        list: [modelsPage(["gemini-pro-latest"])],
+        test: [json(freeTierBody(0, "gemini-3.1-pro"), 429)],
+      },
+      ({ rpc }) =>
+        Effect.gen(function* () {
+          const scoped = yield* actor();
+          const keyId = yield* add(rpc, "Work");
+          yield* rpc.change(scoped, {
+            action: "testModel",
+            provider: "google",
+            id: keyId,
+            model: "gemini-pro-latest",
+          });
+          const model = (yield* read(rpc)).providers[0]!.keys[0]!.models[0]!;
+          assert.equal(model.access, "not-in-tier");
+          assert.equal(model.limits?.[0]?.allowance, 0);
         }),
     ),
 );
