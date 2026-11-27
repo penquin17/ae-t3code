@@ -618,3 +618,30 @@ it.effect("renames, describes and clears references, and every change signals th
     }),
   ),
 );
+
+// Live: the signal comes from a real file-system watch on what the Pi process writes.
+it.live("a usage line the Pi process appends signals the change stream", () =>
+  Effect.gen(function* () {
+    const root = tempRoot();
+    try {
+      const rpc = makeApiKeysRpc({ stateRoot: root });
+      const scoped = yield* actor();
+      const waiting = yield* Stream.runHead(rpc.changes(scoped, {})).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      appendApiKeyUsage(root, {
+        at: "2026-11-27T09:00:00.000Z",
+        provider: "google",
+        keyId: "00000000-0000-4000-8000-000000000000",
+        model: "gemini-2.5-flash",
+        input: 1,
+        output: 1,
+        cacheRead: 0,
+        cacheWrite: 0,
+      });
+      const event = yield* Fiber.join(waiting);
+      assert.isTrue(event._tag === "Some");
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  }),
+);

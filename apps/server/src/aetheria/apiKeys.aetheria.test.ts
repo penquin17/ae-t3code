@@ -206,6 +206,20 @@ it("classifies a Gemini 429 QuotaFailure as an exhaustion and anything else as a
     until: new Date(at + 34_000).toISOString(),
   });
 
+  // As Pi surfaced a live 429 (2026-11-27): Google's body is a string inside an outer error.
+  const nested = classifyGoogleError(
+    429,
+    JSON.stringify({
+      error: {
+        message: JSON.stringify(JSON.parse(body), null, 2),
+        code: 429,
+        status: "Too Many Requests",
+      },
+    }),
+    at,
+  );
+  assert.deepEqual(nested.exhausted, quota.exhausted);
+
   const badKey = classifyGoogleError(
     400,
     JSON.stringify({

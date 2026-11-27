@@ -541,13 +541,22 @@ export function classifyGoogleError(
   readonly reason: string;
   readonly exhausted?: Omit<ApiKeyExhaustion, "provider" | "keyId" | "observedAt">;
 } {
-  let error: { message?: unknown; status?: unknown; details?: unknown } | undefined;
-  try {
-    const parsed = JSON.parse(body) as unknown;
-    const root = Array.isArray(parsed) ? parsed[0] : parsed;
-    error = (root as { error?: typeof error })?.error;
-  } catch {
-    error = undefined;
+  type GoogleError = { message?: unknown; status?: unknown; details?: unknown };
+  const errorOf = (text: string): GoogleError | undefined => {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      const root = Array.isArray(parsed) ? parsed[0] : parsed;
+      return (root as { error?: GoogleError })?.error;
+    } catch {
+      return undefined;
+    }
+  };
+  let error = errorOf(body);
+  // The @google/genai SDK, as Pi surfaces it, wraps Google's own error body as a string in `error.message`.
+  for (let depth = 0; depth < 2 && error !== undefined && !Array.isArray(error.details); depth++) {
+    const inner = typeof error.message === "string" ? errorOf(error.message) : undefined;
+    if (inner === undefined) break;
+    error = inner;
   }
   const message =
     typeof error?.message === "string" ? error.message.slice(0, 400) : `HTTP ${status}`;

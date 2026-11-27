@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off
+import * as NodeFS from "node:fs";
 import {
   ApiKeyModelId,
   ApiKeysError,
@@ -134,6 +135,28 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
   const emit = () => {
     const event: ChangeEvent = { version: ++version };
     for (const listener of listeners) listener(event);
+  };
+  // The Pi process appends usage and records limits outside this server; a write there is a change too.
+  let watcher: NodeFS.FSWatcher | undefined;
+  const PI_WRITTEN = new Set(["api-key-usage.jsonl", "api-key-limits.json"]);
+  const watchPiWrites = () => {
+    if (watcher !== undefined || options.stateRoot === undefined) return;
+    try {
+      watcher = NodeFS.watch(options.stateRoot, (_event, file) => {
+        if (file !== null && PI_WRITTEN.has(file)) emit();
+      });
+      watcher.on("error", () => {
+        watcher?.close();
+        watcher = undefined;
+      });
+    } catch {
+      watcher = undefined;
+    }
+  };
+  const unwatchPiWritesWhenIdle = () => {
+    if (listeners.size > 0) return;
+    watcher?.close();
+    watcher = undefined;
   };
   const adapterFor = (provider: string, keyType?: string) => {
     const adapter = adapters.get(provider);
@@ -417,7 +440,11 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
                   Effect.sync(() => {
                     const listener = (event: ChangeEvent) => Queue.offerUnsafe(queue, event);
                     listeners.add(listener);
-                    return () => listeners.delete(listener);
+                    watchPiWrites();
+                    return () => {
+                      listeners.delete(listener);
+                      unwatchPiWritesWhenIdle();
+                    };
                   }),
                   (unsubscribe) => Effect.sync(unsubscribe),
                 ),

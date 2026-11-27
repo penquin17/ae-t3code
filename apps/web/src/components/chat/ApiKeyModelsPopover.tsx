@@ -1,5 +1,6 @@
 import type { ApiKeyModelView, ApiKeyView } from "@t3tools/aetheria-contracts";
 import { ChevronDownIcon } from "lucide-react";
+import { useState } from "react";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -31,8 +32,22 @@ export function ApiKeyModelsPopover({
   readonly formatUntil: (iso: string) => string;
 }) {
   const { usable, notUsable } = groupModels(apiKey.models);
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
   return (
-    <Popover>
+    <Popover
+      open={open}
+      onOpenChange={(next, details) => {
+        // A press on a hover preview pins it open instead of toggling it shut.
+        if (details.reason === "trigger-press" && open && !pinned) {
+          setPinned(true);
+          return;
+        }
+        if (!next && pinned && details.reason === "trigger-hover") return;
+        setPinned(next && (pinned || details.reason === "trigger-press"));
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger
         openOnHover
         delay={150}

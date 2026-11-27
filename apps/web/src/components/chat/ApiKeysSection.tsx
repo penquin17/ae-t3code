@@ -161,16 +161,25 @@ function ApiKeyProviderBlock({
     <div role="group" aria-label={`${provider.label} API keys`} className="grid gap-0.5 py-1">
       <div className="flex h-7 min-w-0 items-center justify-between gap-2 px-2.5">
         <span className="min-w-0 shrink-0 font-medium">{provider.label}</span>
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex min-w-0 items-center justify-end gap-1">
           {href ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              render={<a href={href} target="_blank" rel="noreferrer" />}
-            >
-              <ExternalLinkIcon aria-hidden />
-              Provider usage
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={`${provider.label} usage and limits`}
+                    render={<a href={href} target="_blank" rel="noreferrer" />}
+                  />
+                }
+              >
+                <ExternalLinkIcon aria-hidden />
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                <span className="text-foreground">Provider usage and limits</span>
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
           <ApiKeySelector provider={provider} state={state} />
         </div>
@@ -204,7 +213,7 @@ function ApiKeySelector({
       <MenuTrigger
         disabled={!state.canChange || state.busy || state.view.tag !== "read"}
         aria-label={`${provider.label} active key: ${active?.label ?? "none selected"}`}
-        render={<ThreadDetailsControl part="meta" className="min-w-0 max-w-[65%]" />}
+        render={<ThreadDetailsControl part="meta" className="min-w-0 max-w-40" />}
       >
         <span className="min-w-0 truncate">{active?.label ?? "Choose key"}</span>
         <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
@@ -258,14 +267,14 @@ function ApiKeyRow({
     <li className="grid gap-0.5 rounded-lg px-2.5 py-1">
       <div className="flex min-h-6 min-w-0 items-center gap-2">
         <span className="min-w-0 flex-1 truncate font-medium">{apiKey.label}</span>
-        <Badge variant="outline" size="sm">
-          {apiKey.keyTypeLabel}
-        </Badge>
         {isActive ? (
           <Badge variant="success" size="sm">
             Active
           </Badge>
         ) : null}
+      </div>
+      <div className="flex min-h-6 min-w-0 items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{apiKey.keyTypeLabel}</span>
         <ApiKeyModelsPopover
           providerId={provider.id}
           apiKey={apiKey}
