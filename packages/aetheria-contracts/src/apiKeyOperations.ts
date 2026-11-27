@@ -54,11 +54,33 @@ export const ApiKeyHarnessUsage = Schema.Struct({
 });
 export type ApiKeyHarnessUsage = typeof ApiKeyHarnessUsage.Type;
 
+/** One limit as Google reported it in a quota error; fields Google did not give are absent. */
+export const ApiKeyModelLimit = Schema.Struct({
+  /** The allowance itself, never what is left; 0 means the key's tier does not include the model. */
+  allowance: Schema.optionalKey(Count),
+  unit: Schema.optionalKey(Schema.Literals(["requests", "input-tokens"])),
+  window: Schema.optionalKey(Schema.Literals(["minute", "day"])),
+  quotaId: Schema.optionalKey(Text(200)),
+  observedAt: Text(40),
+  /** When a used-up allowance resets; absent when it is not in the tier. */
+  until: Schema.optionalKey(Text(40)),
+});
+export type ApiKeyModelLimit = typeof ApiKeyModelLimit.Type;
+
+/**
+ * What is known about a model on this key: `listed` (the provider returned it), `available` (a test or a
+ * real turn succeeded), `not-in-tier` (an allowance of 0), `limited` (an allowance above 0 was used up).
+ */
+export const ApiKeyModelAccess = Schema.Literals(["listed", "available", "not-in-tier", "limited"]);
+export type ApiKeyModelAccess = typeof ApiKeyModelAccess.Type;
+
 /** A limit the provider confirmed exhausted, from its own error. `shared` only when the key's project is known. */
 export const ApiKeyLimitView = Schema.Struct({
   scope: Schema.Literals(["key", "project", "model"]),
   model: Schema.optionalKey(ApiKeyModelId),
   shared: Schema.Boolean,
+  /** An allowance of 0: waiting does not help; it holds until cleared or re-checked. */
+  notInTier: Schema.Boolean,
   /** The provider's quota id, such as `GenerateRequestsPerDayPerProjectPerModel-FreeTier`. */
   quotaId: Schema.optionalKey(Text(200)),
   reason: Text(500),
@@ -73,6 +95,9 @@ export const ApiKeyModelView = Schema.Struct({
   label: Schema.optionalKey(Text(200)),
   /** Whether Pi's model catalog knows this model, so a turn can use it. */
   inPi: Schema.Boolean,
+  access: ApiKeyModelAccess,
+  /** Present once Google has reported a limit for this model on this key. */
+  limits: Schema.optionalKey(Schema.Array(ApiKeyModelLimit)),
   /** The provider returned it for this key. */
   listedAt: Text(40),
   /** An opt-in generation with this key and model; a failure keeps the model listed. */
@@ -91,7 +116,18 @@ export const ApiKeyView = Schema.Struct({
   keyTypeLabel: Text(100),
   group: Schema.optionalKey(ApiKeyReference),
   account: Schema.optionalKey(ApiKeyReference),
+  /** The tier the provider's own errors proved; absent when unknown, never guessed. */
+  tier: Schema.optionalKey(
+    Schema.Struct({
+      id: Text(40),
+      label: Text(100),
+      quotaId: Schema.optionalKey(Text(200)),
+      observedAt: Text(40),
+    }),
+  ),
   models: Schema.Array(ApiKeyModelView),
+  /** When Check access last ran over this key's models. */
+  accessCheckedAt: Schema.optionalKey(Text(40)),
   modelsCheckedAt: Schema.optionalKey(Text(40)),
   /** Why the last model discovery failed; the earlier list is kept. */
   modelsError: Schema.optionalKey(Text(500)),
@@ -157,6 +193,11 @@ export const ApiKeysChangePayload = Schema.Union([
   Schema.Struct({ action: Schema.Literal("refreshModels"), ...KeyReference }),
   /** One small generation with this key and model. It may use quota or cost money. */
   Schema.Struct({ action: Schema.Literal("testModel"), ...KeyReference, model: ApiKeyModelId }),
+  /**
+   * Tests every model Pi can use on this key, re-checking known limits too. A model outside the tier is
+   * refused at no cost; each included model uses one small request.
+   */
+  Schema.Struct({ action: Schema.Literal("checkAccess"), ...KeyReference }),
   /** Forgets confirmed limits on this key, or on one of its models. */
   Schema.Struct({
     action: Schema.Literal("clearLimit"),
@@ -166,11 +207,20 @@ export const ApiKeysChangePayload = Schema.Union([
 ]);
 export type ApiKeysChangePayload = typeof ApiKeysChangePayload.Type;
 
-/** `keyId` names the key an `add` created; `tested` is a `testModel` outcome. */
+/** `keyId` names the key an `add` created; `tested` is a `testModel` outcome; `checked` a `checkAccess` summary. */
 export const ApiKeysChangeResult = Schema.Struct({
   keyId: Schema.optionalKey(ApiKeyId),
   tested: Schema.optionalKey(
     Schema.Struct({ ok: Schema.Boolean, reason: Schema.optionalKey(Text(500)) }),
+  ),
+  checked: Schema.optionalKey(
+    Schema.Struct({
+      available: Count,
+      notInTier: Count,
+      limited: Count,
+      /** Failed for another reason, such as an overloaded model; their access is unchanged. */
+      failed: Count,
+    }),
   ),
 });
 export type ApiKeysChangeResult = typeof ApiKeysChangeResult.Type;

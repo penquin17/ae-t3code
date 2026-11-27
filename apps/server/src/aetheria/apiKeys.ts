@@ -40,6 +40,8 @@ export interface StoredKey {
   readonly models: readonly StoredModel[];
   readonly modelsCheckedAt?: string;
   readonly modelsError?: string;
+  /** When Check access last ran over this key's models. */
+  readonly accessCheckedAt?: string;
 }
 export interface ProviderKeys {
   readonly active: string | null;
@@ -310,6 +312,9 @@ export function openApiKeys(stateRoot: string) {
         ),
       }));
     },
+    setAccessCheckedAt(provider: string, id: string, at = now()) {
+      return updateKey(provider, id, (key) => ({ ...key, accessCheckedAt: at }));
+    },
     /** The secret, for the server's own provider calls. Never sent to a client or a log. */
     readSecret(provider: string, id: string): string {
       requireKey(read(), provider, id);
@@ -435,6 +440,16 @@ export function readApiKeyUsage(stateRoot: string) {
 export const usageKey = (provider: string, keyId: string, model?: string) =>
   model === undefined ? `${provider}\u0000${keyId}` : `${provider}\u0000${keyId}\u0000${model}`;
 
+/** One limit Google reported in a quota error. Fields Google did not give are absent. */
+export interface ApiKeyLimitDetail {
+  readonly quotaId?: string;
+  readonly metric?: string;
+  /** The allowance itself, not what is left; 0 means the tier has none for this model. */
+  readonly allowance?: number;
+  readonly unit?: "requests" | "input-tokens";
+  readonly window?: "minute" | "day";
+}
+
 export interface ApiKeyExhaustion {
   readonly provider: string;
   readonly keyId: string;
@@ -444,7 +459,11 @@ export interface ApiKeyExhaustion {
   readonly quotaId?: string;
   readonly reason: string;
   readonly observedAt: string;
+  /** Absent for `notInTier`: waiting does not help, so it holds until cleared or re-checked. */
   readonly until?: string;
+  /** An allowance of 0: the key's tier does not include this model. */
+  readonly notInTier?: boolean;
+  readonly limits?: readonly ApiKeyLimitDetail[];
 }
 
 const limitsFile = (stateRoot: string) => NodePath.join(stateRoot, "api-key-limits.json");
@@ -528,10 +547,82 @@ export function blockingApiKeyExhaustion(
   );
 }
 
+/** The tier a key's recorded quota errors prove; only Google's `-FreeTier` quota ids are evidence today. */
+export function apiKeyTierEvidence(entries: readonly ApiKeyExhaustion[]) {
+  for (const entry of entries) {
+    const quotaId = [entry.quotaId, ...(entry.limits ?? []).map((limit) => limit.quotaId)].find(
+      (id) => id?.endsWith("-FreeTier"),
+    );
+    if (quotaId !== undefined) {
+      return { id: "free" as const, quotaId, observedAt: entry.observedAt };
+    }
+  }
+  return undefined;
+}
+
+export type ApiKeyModelAccess = "listed" | "available" | "not-in-tier" | "limited";
+
+/**
+ * What is known about one model on one key: a live recorded limit wins (not-in-tier over limited), then a
+ * successful test or a reply the harness recorded, else only that the provider listed it.
+ */
+export function apiKeyModelAccess(input: {
+  readonly model: string;
+  readonly exhaustions: readonly ApiKeyExhaustion[];
+  readonly testedOk?: boolean;
+  readonly usedRequests?: number;
+}): ApiKeyModelAccess {
+  const covering = input.exhaustions.filter(
+    (entry) => entry.scope !== "model" || entry.model === input.model,
+  );
+  if (covering.some((entry) => entry.notInTier === true)) return "not-in-tier";
+  if (covering.length > 0) return "limited";
+  if (input.testedOk === true || (input.usedRequests ?? 0) > 0) return "available";
+  return "listed";
+}
+
+const limitShape = (quotaId: string | undefined) => ({
+  ...(quotaId === undefined
+    ? {}
+    : /Requests/.test(quotaId)
+      ? { unit: "requests" as const }
+      : /InputToken/.test(quotaId)
+        ? { unit: "input-tokens" as const }
+        : {}),
+  ...(quotaId === undefined
+    ? {}
+    : /PerDay/.test(quotaId)
+      ? { window: "day" as const }
+      : /PerMinute/.test(quotaId)
+        ? { window: "minute" as const }
+        : {}),
+});
+
+/**
+ * Google states the allowance only in its message text, one bullet per violation:
+ * `Quota exceeded for metric: <metric>, limit: <n>, model: <model>, description: <description>`.
+ */
+function allowancesFromMessage(message: string) {
+  const found: Array<{ metric: string; allowance: number; model?: string; description: string }> =
+    [];
+  const bullet =
+    /Quota exceeded for metric:\s*([^,\s]+),\s*limit:\s*(\d+)(?:,\s*model:\s*([^,\s]+))?(?:,\s*description:\s*([^\n*]*))?/g;
+  for (const match of message.matchAll(bullet)) {
+    found.push({
+      metric: match[1]!,
+      allowance: Number(match[2]),
+      ...(match[3] === undefined ? {} : { model: match[3] }),
+      description: (match[4] ?? "").trim(),
+    });
+  }
+  return found;
+}
+
 /**
  * Reads a Gemini API error body. Only a 429 with a `QuotaFailure` detail is a confirmed exhaustion: its
  * quota id says the scope, `quotaDimensions.model` the model, and `RetryInfo.retryDelay` when to retry.
- * Anything else is a reason to show, not proof of exhaustion.
+ * An allowance of 0 in any violation means the tier does not include the model at all. Anything else is a
+ * reason to show, not proof of exhaustion.
  */
 export function classifyGoogleError(
   status: number,
@@ -558,15 +649,41 @@ export function classifyGoogleError(
     if (inner === undefined) break;
     error = inner;
   }
-  const message =
-    typeof error?.message === "string" ? error.message.slice(0, 400) : `HTTP ${status}`;
+  const fullMessage = typeof error?.message === "string" ? error.message : "";
+  const message = fullMessage !== "" ? fullMessage.slice(0, 400) : `HTTP ${status}`;
   const reason = message.replace(/[\u0000-\u001f\u007f]+/g, " ").trim() || `HTTP ${status}`;
   if (status !== 429 || !Array.isArray(error?.details)) return { reason };
   const details = error.details as Array<Record<string, unknown>>;
   const typeOf = (detail: Record<string, unknown>) => String(detail["@type"] ?? "");
   const failure = details.find((detail) => typeOf(detail).endsWith("google.rpc.QuotaFailure"));
-  const violation = (failure?.violations as Array<Record<string, unknown>> | undefined)?.[0];
+  const violations = (failure?.violations as Array<Record<string, unknown>> | undefined) ?? [];
+  const violation = violations[0];
   if (violation === undefined) return { reason };
+  const stated = allowancesFromMessage(fullMessage);
+  const textOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+  const limits: ApiKeyLimitDetail[] = violations.map((item) => {
+    const quotaId = textOf(item.quotaId)?.slice(0, 200);
+    const metric = textOf(item.quotaMetric)?.slice(0, 200);
+    const itemModel = textOf((item.quotaDimensions as Record<string, unknown> | undefined)?.model);
+    const firstSentence = (text: string) => text.split(".")[0]!.trim();
+    const candidates = stated.filter(
+      (entry) => entry.metric === metric && (itemModel === undefined || entry.model === itemModel),
+    );
+    const sameAllowance = candidates.every((entry) => entry.allowance === candidates[0]?.allowance);
+    const match = sameAllowance
+      ? candidates[0]
+      : candidates.find(
+          (entry) =>
+            firstSentence(entry.description) === firstSentence(textOf(item.description) ?? ""),
+        );
+    return {
+      ...(quotaId === undefined ? {} : { quotaId }),
+      ...(metric === undefined ? {} : { metric }),
+      ...(match === undefined ? {} : { allowance: match.allowance }),
+      ...limitShape(quotaId),
+    };
+  });
+  const notInTier = limits.some((limit) => limit.allowance === 0);
   const quotaId =
     typeof violation.quotaId === "string" ? violation.quotaId.slice(0, 200) : undefined;
   const dimensions = (violation.quotaDimensions ?? {}) as Record<string, unknown>;
@@ -582,7 +699,9 @@ export function classifyGoogleError(
       ...(model === undefined ? {} : { model }),
       ...(quotaId === undefined ? {} : { quotaId }),
       reason,
-      ...(until === undefined ? {} : { until }),
+      ...(until === undefined || notInTier ? {} : { until }),
+      ...(notInTier ? { notInTier: true } : {}),
+      limits,
     },
   };
 }

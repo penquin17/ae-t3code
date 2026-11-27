@@ -1,6 +1,7 @@
 import type {
   ApiKeyHarnessUsage,
   ApiKeyLimitView,
+  ApiKeyModelLimit,
   ApiKeyModelView,
   ApiKeyProviderView,
   ApiKeyView,
@@ -9,14 +10,18 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   addKeyChange,
+  ACCESS_BADGES,
   apiKeysFailureText,
+  checkSummary,
   describeKeyChange,
   groupModels,
   harnessUsageLine,
   limitText,
+  modelLimitText,
   modelTestState,
   referenceLines,
   removeKeyWarning,
+  tierTooltip,
   usageHref,
 } from "./apiKeys.logic";
 
@@ -34,6 +39,7 @@ const usage = (overrides: Partial<ApiKeyHarnessUsage> = {}): ApiKeyHarnessUsage 
 const limit = (overrides: Partial<ApiKeyLimitView> = {}): ApiKeyLimitView => ({
   scope: "key",
   shared: false,
+  notInTier: false,
   reason: "Daily quota used up",
   observedAt: "2026-11-27T10:00:00Z",
   ...overrides,
@@ -53,6 +59,7 @@ const key = (overrides: Partial<ApiKeyView> = {}): ApiKeyView => ({
 const model = (overrides: Partial<ApiKeyModelView> = {}): ApiKeyModelView => ({
   id: "gemini-2.5-pro",
   inPi: true,
+  access: "listed",
   listedAt: "2026-11-27T10:00:00Z",
   ...overrides,
 });
@@ -97,6 +104,12 @@ describe("limitText", () => {
   it("falls back to the raw time when it cannot be formatted", () => {
     expect(limitText(limit({ until: "soon" }), () => "")).toBe("Limit reached · until soon");
   });
+
+  it("names the tier for a model it does not include, with no time", () => {
+    const notInTier = limit({ notInTier: true, scope: "model", model: "gemini-2.5-pro" });
+    expect(limitText(notInTier, untilTime, "Free tier")).toBe("Not in Free tier: gemini-2.5-pro");
+    expect(limitText(notInTier, untilTime)).toBe("Not in this tier: gemini-2.5-pro");
+  });
 });
 
 describe("models", () => {
@@ -111,11 +124,92 @@ describe("models", () => {
     expect(grouped.notUsable.map((item) => item.id)).toEqual(["a", "c"]);
   });
 
+  it("runs each group by access, keeping the provider's order within an access", () => {
+    const grouped = groupModels([
+      model({ id: "a", access: "not-in-tier" }),
+      model({ id: "b", access: "limited" }),
+      model({ id: "c" }),
+      model({ id: "d", access: "available" }),
+      model({ id: "e", access: "listed" }),
+      model({ id: "f", access: "available" }),
+      model({ id: "g", inPi: false, access: "available" }),
+      model({ id: "h", inPi: false, access: "not-in-tier" }),
+    ]);
+    expect(grouped.usable.map((item) => item.id)).toEqual(["d", "f", "c", "e", "b", "a"]);
+    expect(grouped.notUsable.map((item) => item.id)).toEqual(["g", "h"]);
+  });
+
+  it("badges every access", () => {
+    expect(Object.entries(ACCESS_BADGES).map(([access, badge]) => [access, badge.label])).toEqual([
+      ["available", "Available"],
+      ["listed", "Listed"],
+      ["limited", "Limit reached"],
+      ["not-in-tier", "Not in tier"],
+    ]);
+  });
+
   it("keeps Listed apart from Tested; a failed test is its own state", () => {
     expect(modelTestState(model())).toBe("untested");
     expect(modelTestState(model({ tested: { at: "t", ok: true } }))).toBe("passed");
     expect(modelTestState(model({ tested: { at: "t", ok: false, reason: "quota" } }))).toBe(
       "failed",
+    );
+  });
+});
+
+describe("modelLimitText", () => {
+  const modelLimit = (overrides: Partial<ApiKeyModelLimit> = {}): ApiKeyModelLimit => ({
+    observedAt: "2026-11-27T10:00:00Z",
+    ...overrides,
+  });
+
+  it("says what the tier allows, and when a used-up allowance resets", () => {
+    expect(
+      modelLimitText(modelLimit({ allowance: 0, unit: "requests", window: "day" }), untilTime),
+    ).toBe("0 requests/day");
+    expect(
+      modelLimitText(
+        modelLimit({
+          allowance: 250,
+          unit: "requests",
+          window: "day",
+          until: "2026-11-28T08:30:00Z",
+        }),
+        untilTime,
+      ),
+    ).toBe("250 requests/day · resets at 08:30");
+  });
+
+  it("leaves out what Google did not give", () => {
+    expect(modelLimitText(modelLimit({ unit: "input-tokens", window: "minute" }), untilTime)).toBe(
+      "input tokens/minute",
+    );
+    expect(
+      modelLimitText(modelLimit({ allowance: 1_000_000, unit: "input-tokens" }), untilTime),
+    ).toBe("1M input tokens");
+    expect(modelLimitText(modelLimit(), untilTime)).toBe("limit");
+    expect(modelLimitText(modelLimit({ until: "soon" }), () => "")).toBe("limit · resets soon");
+  });
+});
+
+describe("checkSummary", () => {
+  it("lists the outcomes that happened and omits zero parts", () => {
+    expect(checkSummary({ available: 3, notInTier: 41, limited: 0, failed: 1 })).toBe(
+      "3 available · 41 not in tier · 1 failed",
+    );
+    expect(checkSummary({ available: 0, notInTier: 0, limited: 2, failed: 0 })).toBe("2 limited");
+    expect(checkSummary({ available: 0, notInTier: 0, limited: 0, failed: 0 })).toBe(
+      "No models checked",
+    );
+  });
+});
+
+describe("tierTooltip", () => {
+  it("names the source, and the quota id when there is one", () => {
+    const tier = { id: "free", label: "Free tier", observedAt: "t" };
+    expect(tierTooltip(tier, "Google")).toBe("From Google's quota errors");
+    expect(tierTooltip({ ...tier, quotaId: "GenerateRequestsPerDay-FreeTier" }, "Google")).toBe(
+      "From Google's quota errors · GenerateRequestsPerDay-FreeTier",
     );
   });
 });

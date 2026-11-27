@@ -3,11 +3,14 @@ import {
   ApiKeySecret,
   type ApiKeyHarnessUsage,
   type ApiKeyLimitView,
+  type ApiKeyModelAccess,
+  type ApiKeyModelLimit,
   type ApiKeyModelView,
   type ApiKeyProviderView,
   type ApiKeyReference,
   type ApiKeyView,
   type ApiKeysChangePayload,
+  type ApiKeysChangeResult,
 } from "@t3tools/aetheria-contracts";
 import * as Schema from "effect/Schema";
 
@@ -54,8 +57,18 @@ export function harnessUsageLine(usage: ApiKeyHarnessUsage | undefined): string 
   return parts.join(" · ");
 }
 
-/** One confirmed limit as a row. `formatUntil` renders a provider time; an absent time means only the user clears it. */
-export function limitText(limit: ApiKeyLimitView, formatUntil: (iso: string) => string): string {
+/**
+ * One confirmed limit as a row. `formatUntil` renders a provider time; an absent time means only the user clears it.
+ * A limit the tier does not include has no time: waiting does not help.
+ */
+export function limitText(
+  limit: ApiKeyLimitView,
+  formatUntil: (iso: string) => string,
+  tierLabel?: string,
+): string {
+  if (limit.notInTier) {
+    return `Not in ${tierLabel ?? "this tier"}${limit.model ? `: ${limit.model}` : ""}`;
+  }
   const head = `${limit.shared ? "Shared · " : ""}Limit reached${limit.model ? `: ${limit.model}` : ""}`;
   const until = limit.until ? formatUntil(limit.until) || limit.until : null;
   return `${head} · ${until ? `until ${until}` : "until cleared"}`;
@@ -70,12 +83,63 @@ export function modelLimits(key: ApiKeyView, modelId: string): readonly ApiKeyLi
   return key.limits.filter((limit) => limit.model === modelId);
 }
 
-/** Models Pi knows come first; the rest are not usable in a turn. Each group keeps the provider's order. */
+const ACCESS_RANK: Record<ApiKeyModelAccess, number> = {
+  available: 0,
+  listed: 1,
+  limited: 2,
+  "not-in-tier": 3,
+};
+
+/** Models Pi knows come first; the rest are not usable in a turn. Each group runs by access, then keeps the provider's order. */
 export function groupModels(models: readonly ApiKeyModelView[]) {
+  const byAccess = (group: readonly ApiKeyModelView[]) =>
+    [...group].sort((a, b) => ACCESS_RANK[a.access] - ACCESS_RANK[b.access]);
   return {
-    usable: models.filter((model) => model.inPi),
-    notUsable: models.filter((model) => !model.inPi),
+    usable: byAccess(models.filter((model) => model.inPi)),
+    notUsable: byAccess(models.filter((model) => !model.inPi)),
   };
+}
+
+export const ACCESS_BADGES: Record<
+  ApiKeyModelAccess,
+  { readonly label: string; readonly variant: "success" | "outline" | "warning" | "secondary" }
+> = {
+  available: { label: "Available", variant: "success" },
+  listed: { label: "Listed", variant: "outline" },
+  limited: { label: "Limit reached", variant: "warning" },
+  "not-in-tier": { label: "Not in tier", variant: "secondary" },
+};
+
+/** What Google reported for a model, such as `0 requests/day · resets …`; each part Google left out is left out here. */
+export function modelLimitText(
+  limit: ApiKeyModelLimit,
+  formatUntil: (iso: string) => string,
+): string {
+  const unit = limit.unit === "requests" ? "requests" : limit.unit ? "input tokens" : undefined;
+  const amount = [limit.allowance === undefined ? undefined : compact(limit.allowance), unit]
+    .filter((part) => part !== undefined)
+    .join(" ");
+  const allowance = `${amount || "limit"}${limit.window ? `/${limit.window}` : ""}`;
+  const until = limit.until ? formatUntil(limit.until) || limit.until : null;
+  return until ? `${allowance} · resets ${until}` : allowance;
+}
+
+/** The outcome of Check access, such as `3 available · 41 not in tier · 1 failed`; zero parts are left out. */
+export function checkSummary(checked: NonNullable<ApiKeysChangeResult["checked"]>): string {
+  const parts = [
+    [checked.available, "available"],
+    [checked.notInTier, "not in tier"],
+    [checked.limited, "limited"],
+    [checked.failed, "failed"],
+  ] as const;
+  const shown = parts.filter(([count]) => count > 0).map(([count, text]) => `${count} ${text}`);
+  return shown.length > 0 ? shown.join(" · ") : "No models checked";
+}
+
+/** The tier badge's tooltip: where the tier came from, and the quota that proved it. */
+export function tierTooltip(tier: NonNullable<ApiKeyView["tier"]>, providerLabel: string): string {
+  const source = `From ${providerLabel}'s quota errors`;
+  return tier.quotaId ? `${source} · ${tier.quotaId}` : source;
 }
 
 export type ModelTestState = "untested" | "passed" | "failed";

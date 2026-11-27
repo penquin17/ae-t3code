@@ -50,6 +50,41 @@ const quotaBody = (model: string) => ({
     ],
   },
 });
+// The shape of a live free-tier 429 (see `apiKeys.aetheria.test.ts`): the allowance is only in the message text.
+const freeTierBody = (allowance: number, model: string) => {
+  const metric = "generativelanguage.googleapis.com/generate_content_free_tier_requests";
+  const daily =
+    "Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.";
+  const perMinute =
+    "Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.";
+  return {
+    error: {
+      code: 429,
+      message: `You exceeded your current quota. \n* Quota exceeded for metric: ${metric}, limit: ${allowance}, model: ${model}, description: ${daily}\n* Quota exceeded for metric: ${metric}, limit: ${allowance}, model: ${model}, description: ${perMinute}\nPlease retry in 22h40m26s.`,
+      status: "RESOURCE_EXHAUSTED",
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+          violations: [
+            {
+              description: daily,
+              quotaMetric: metric,
+              quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+              quotaDimensions: { location: "global", model },
+            },
+            {
+              description: perMinute,
+              quotaMetric: metric,
+              quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier",
+              quotaDimensions: { location: "global", model },
+            },
+          ],
+        },
+        { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "81626s" },
+      ],
+    },
+  };
+};
 const modelsPage = (names: readonly string[], next?: string) =>
   json({
     models: names.map((name) => ({
@@ -80,7 +115,7 @@ const scriptedFetch = (script: { list: Reply[]; test: Reply[] }) => {
 };
 
 const withRpc = (
-  script: { list: Reply[]; test: Reply[] },
+  script: { list: Reply[]; test: Reply[]; known?: readonly string[] },
   run: (context: {
     root: string;
     calls: Call[];
@@ -95,7 +130,7 @@ const withRpc = (
         stateRoot: root,
         now: () => NOW,
         adapters: [makeGoogleApiKeyAdapter({ fetch: fetchImpl, now: () => NOW })],
-        knownModels: () => ["gemini-2.5-flash"],
+        knownModels: () => script.known ?? ["gemini-2.5-flash"],
       });
       yield* run({ root, calls, rpc });
     } finally {
@@ -513,6 +548,7 @@ it.effect(
               scope: "model",
               model: "gemini-2.5-pro",
               shared: true,
+              notInTier: false,
               quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
               reason: "You exceeded your current quota.",
               observedAt: new Date(NOW).toISOString(),
@@ -529,6 +565,132 @@ it.effect(
           });
           assert.equal(apiKeyExhaustions(root, "google", a, NOW).length, 0);
           assert.equal(apiKeyExhaustions(root, "google", b, NOW).length, 1);
+        }),
+    ),
+);
+
+it.effect(
+  "checkAccess tests each Pi model in turn, reports access and tier from Google's own errors, and a re-check lifts a stale limit",
+  () =>
+    withRpc(
+      {
+        list: [modelsPage(["gemini-2.5-flash", "gemini-4-argon", "gemini-2.5-pro", "gemini-9"])],
+        known: ["gemini-2.5-flash", "gemini-4-argon", "gemini-2.5-pro"],
+        test: [
+          json({ candidates: [] }),
+          json({ candidates: [] }),
+          json(freeTierBody(0, "gemini-4-argon"), 429),
+          json({ error: { message: "Model is overloaded." } }, 503),
+          json({ candidates: [] }),
+        ],
+      },
+      ({ calls, rpc }) =>
+        Effect.gen(function* () {
+          const scoped = yield* actor();
+          const keyId = yield* add(rpc, "Work");
+          const missing = yield* rpc
+            .change(scoped, {
+              action: "checkAccess",
+              provider: "google",
+              id: "00000000-0000-4000-8000-000000000000",
+            })
+            .pipe(Effect.flip);
+          assert.equal(missing.code, "API_KEYS_NOT_FOUND");
+
+          // A prior passing test of pro: the 503 below is no confirmed limit, so it must stay `available`.
+          yield* rpc.change(scoped, {
+            action: "testModel",
+            provider: "google",
+            id: keyId,
+            model: "gemini-2.5-pro",
+          });
+          const before = calls.length;
+          const first = yield* rpc.change(scoped, {
+            action: "checkAccess",
+            provider: "google",
+            id: keyId,
+          });
+          assert.deepEqual(first.checked, { available: 1, notInTier: 1, limited: 0, failed: 1 });
+          const tested = calls
+            .slice(before)
+            .filter((call) => call.url.includes(":generateContent"));
+          assert.deepEqual(
+            tested.map((call) => call.url.split("/models/")[1]),
+            [
+              "gemini-2.5-flash:generateContent",
+              "gemini-4-argon:generateContent",
+              "gemini-2.5-pro:generateContent",
+            ],
+          );
+
+          let key = (yield* read(rpc)).providers[0]!.keys[0]!;
+          assert.deepEqual(
+            key.models.map((model) => [model.id, model.access]),
+            [
+              ["gemini-2.5-flash", "available"],
+              ["gemini-4-argon", "not-in-tier"],
+              ["gemini-2.5-pro", "available"],
+              ["gemini-9", "listed"],
+            ],
+          );
+          assert.equal(key.models[2]!.tested?.ok, true);
+          assert.equal(key.tier?.id, "free");
+          assert.equal(key.tier?.label, "Free tier");
+          assert.equal(key.tier?.quotaId, "GenerateRequestsPerDayPerProjectPerModel-FreeTier");
+          const argon = key.models[1]!;
+          assert.equal(argon.limits?.[0]?.allowance, 0);
+          assert.isFalse(argon.limits!.some((limit) => "until" in limit));
+          assert.isUndefined(key.models[0]!.limits);
+          assert.isTrue(key.limits[0]!.notInTier);
+          assert.isFalse("until" in key.limits[0]!);
+          assert.equal(key.accessCheckedAt, new Date(NOW).toISOString());
+
+          const second = yield* rpc.change(scoped, {
+            action: "checkAccess",
+            provider: "google",
+            id: keyId,
+          });
+          assert.deepEqual(second.checked, { available: 3, notInTier: 0, limited: 0, failed: 0 });
+          key = (yield* read(rpc)).providers[0]!.keys[0]!;
+          assert.deepEqual(
+            key.models.map((model) => model.access),
+            ["available", "available", "available", "listed"],
+          );
+          assert.deepEqual(key.limits, []);
+          assert.isUndefined(key.tier);
+          assert.isUndefined(key.models[1]!.limits);
+        }),
+    ),
+);
+
+it.effect(
+  "a used-up allowance is limited with a reset time, and testModel clears the old limit first",
+  () =>
+    withRpc(
+      {
+        list: [modelsPage(["gemini-2.5-flash"])],
+        test: [json(freeTierBody(250, "gemini-2.5-flash"), 429), json({ candidates: [] })],
+      },
+      ({ rpc }) =>
+        Effect.gen(function* () {
+          const scoped = yield* actor();
+          const keyId = yield* add(rpc, "Work");
+          const test = {
+            action: "testModel",
+            provider: "google",
+            id: keyId,
+            model: "gemini-2.5-flash",
+          } as const;
+          yield* rpc.change(scoped, test);
+          const limited = (yield* read(rpc)).providers[0]!.keys[0]!.models[0]!;
+          assert.equal(limited.access, "limited");
+          assert.equal(limited.limits?.[0]?.allowance, 250);
+          assert.equal(limited.limits?.[0]?.until, new Date(NOW + 81_626_000).toISOString());
+
+          yield* rpc.change(scoped, test);
+          const key = (yield* read(rpc)).providers[0]!.keys[0]!;
+          assert.equal(key.models[0]!.access, "available");
+          assert.deepEqual(key.limits, []);
         }),
     ),
 );

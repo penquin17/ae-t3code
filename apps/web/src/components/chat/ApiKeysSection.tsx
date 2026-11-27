@@ -34,6 +34,7 @@ import {
   limitDetails,
   limitText,
   referenceLines,
+  tierTooltip,
   usageHref,
 } from "./apiKeys.logic";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -274,7 +275,19 @@ function ApiKeyRow({
         ) : null}
       </div>
       <div className="flex min-h-6 min-w-0 items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">{apiKey.keyTypeLabel}</span>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="min-w-0 truncate text-muted-foreground">{apiKey.keyTypeLabel}</span>
+          {apiKey.tier ? (
+            <Tooltip>
+              <TooltipTrigger render={<Badge variant="info" size="sm" tabIndex={0} />}>
+                {apiKey.tier.label}
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                <span className="text-foreground">{tierTooltip(apiKey.tier, provider.label)}</span>
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+        </div>
         <ApiKeyModelsPopover
           providerId={provider.id}
           apiKey={apiKey}
@@ -298,7 +311,7 @@ function ApiKeyRow({
           <TooltipTrigger
             render={<p tabIndex={0} className="cursor-default text-warning-foreground" />}
           >
-            {limitText(limit, formatUntil)}
+            {limitText(limit, formatUntil, apiKey.tier?.label)}
           </TooltipTrigger>
           <TooltipPopup side="left" sideOffset={16}>
             <div className="flex flex-col gap-0.5">

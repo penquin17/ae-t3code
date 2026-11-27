@@ -8,6 +8,8 @@ import {
   apiKeyExhaustions,
   appendApiKeyUsage,
   blockingApiKeyExhaustion,
+  apiKeyModelAccess,
+  apiKeyTierEvidence,
   classifyGoogleError,
   clearApiKeyExhaustion,
   openApiKeys,
@@ -204,6 +206,14 @@ it("classifies a Gemini 429 QuotaFailure as an exhaustion and anything else as a
     quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
     reason: "You exceeded your current quota, please check your plan and billing details.",
     until: new Date(at + 34_000).toISOString(),
+    limits: [
+      {
+        quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+        metric: "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+        unit: "requests",
+        window: "day",
+      },
+    ],
   });
 
   // As Pi surfaced a live 429 (2026-11-27): Google's body is a string inside an outer error.
@@ -231,4 +241,91 @@ it("classifies a Gemini 429 QuotaFailure as an exhaustion and anything else as a
   assert.isUndefined(badKey.exhausted);
   assert.isUndefined(classifyGoogleError(500, "<html>oops</html>", at).exhausted);
   assert.equal(classifyGoogleError(500, "<html>oops</html>", at).reason, "HTTP 500");
+});
+
+// The shape of the live Argon 429 on a free-tier key (2026-11-27), trimmed to two of its four violations.
+const quotaBody = (allowance: number, model: string) => {
+  const metric = "generativelanguage.googleapis.com/generate_content_free_tier_requests";
+  const daily =
+    "Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.";
+  const perMinute =
+    "Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.";
+  return JSON.stringify({
+    error: {
+      code: 429,
+      message: `You exceeded your current quota. \n* Quota exceeded for metric: ${metric}, limit: ${allowance}, model: ${model}, description: ${daily}\n* Quota exceeded for metric: ${metric}, limit: ${allowance}, model: ${model}, description: ${perMinute}\nPlease retry in 22h40m26s.`,
+      status: "RESOURCE_EXHAUSTED",
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+          violations: [
+            {
+              description: daily,
+              quotaMetric: metric,
+              quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+              quotaDimensions: { location: "global", model },
+            },
+            {
+              description: perMinute,
+              quotaMetric: metric,
+              quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier",
+              quotaDimensions: { location: "global", model },
+            },
+          ],
+        },
+        { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "81626s" },
+      ],
+    },
+  });
+};
+
+it("an allowance of 0 means not in the tier and never expires; one above 0 is a limit with a reset", () => {
+  const at = Date.parse(listedAt);
+  const argon = classifyGoogleError(429, quotaBody(0, "gemini-4-argon"), at).exhausted!;
+  assert.isTrue(argon.notInTier);
+  assert.isUndefined(argon.until);
+  assert.deepEqual(
+    argon.limits?.map((limit) => [limit.allowance, limit.unit, limit.window]),
+    [
+      [0, "requests", "day"],
+      [0, "requests", "minute"],
+    ],
+  );
+
+  const flash = classifyGoogleError(429, quotaBody(250, "gemini-2.5-flash"), at).exhausted!;
+  assert.isUndefined(flash.notInTier);
+  assert.equal(flash.until, new Date(at + 81_626_000).toISOString());
+  assert.equal(flash.limits?.[0]?.allowance, 250);
+
+  const recorded = (entry: typeof argon) => ({
+    ...entry,
+    provider: "google",
+    keyId: "k",
+    observedAt: listedAt,
+  });
+  assert.deepEqual(apiKeyTierEvidence([recorded(argon)]), {
+    id: "free",
+    quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+    observedAt: listedAt,
+  });
+  assert.equal(
+    apiKeyModelAccess({ model: "gemini-4-argon", exhaustions: [recorded(argon)] }),
+    "not-in-tier",
+  );
+  assert.equal(
+    apiKeyModelAccess({ model: "gemini-2.5-flash", exhaustions: [recorded(flash)] }),
+    "limited",
+  );
+  assert.equal(
+    apiKeyModelAccess({
+      model: "gemini-2.5-flash",
+      exhaustions: [recorded(argon)],
+      testedOk: true,
+    }),
+    "available",
+  );
+  assert.equal(
+    apiKeyModelAccess({ model: "gemini-2.5-pro", exhaustions: [], usedRequests: 0 }),
+    "listed",
+  );
 });

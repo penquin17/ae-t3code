@@ -1,4 +1,4 @@
-import type { ApiKeyModelView, ApiKeyView } from "@t3tools/aetheria-contracts";
+import type { ApiKeyModelView, ApiKeysChangeResult, ApiKeyView } from "@t3tools/aetheria-contracts";
 import { ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -7,17 +7,22 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  ACCESS_BADGES,
+  checkSummary,
   groupModels,
   harnessUsageLine,
   limitDetails,
   limitText,
   modelLimits,
+  modelLimitText,
   modelTestState,
 } from "./apiKeys.logic";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import type { ApiKeysState } from "./useApiKeys";
 
 const TEST_WARNING = "Sends one small request; may use quota or cost money";
+const CHECK_ACCESS_WARNING =
+  "Tests every model Pi can use on this key. Models outside your tier are refused free; each included model uses one small request.";
 
 /** A key's models. Hover previews it; click, tap, Enter or Space opens the same content and keeps it open. */
 export function ApiKeyModelsPopover({
@@ -34,6 +39,29 @@ export function ApiKeyModelsPopover({
   const { usable, notUsable } = groupModels(apiKey.models);
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<ApiKeysChangeResult["checked"]>();
+  const checkedLine = [
+    checked ? checkSummary(checked) : null,
+    apiKey.accessCheckedAt
+      ? `Checked ${formatUntil(apiKey.accessCheckedAt) || apiKey.accessCheckedAt}`
+      : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" · ");
+
+  async function checkAccess() {
+    setChecking(true);
+    setChecked(undefined);
+    const result = await state.update({
+      action: "checkAccess",
+      provider: providerId,
+      id: apiKey.id,
+    });
+    setChecked(result?.checked);
+    setChecking(false);
+  }
+
   return (
     <Popover
       open={open}
@@ -60,9 +88,21 @@ export function ApiKeyModelsPopover({
       </PopoverTrigger>
       <PopoverPopup side="left" align="start" padding="compact" width="md">
         <div className="grid min-w-0 gap-2 text-xs">
-          <span className="font-medium text-foreground">
-            {apiKey.keyTypeLabel} · {apiKey.label}
-          </span>
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <span className="min-w-0 font-medium text-foreground">
+              {apiKey.keyTypeLabel} · {apiKey.label}
+            </span>
+            <Button
+              size="xs"
+              variant="outline"
+              title={CHECK_ACCESS_WARNING}
+              disabled={checking || state.busy || !state.canChange || usable.length === 0}
+              onClick={() => void checkAccess()}
+            >
+              {checking ? "Checking…" : "Check access"}
+            </Button>
+          </div>
+          {checkedLine ? <p className="text-muted-foreground">{checkedLine}</p> : null}
           {apiKey.modelsError ? (
             <p className="text-destructive-foreground" role="alert">
               Couldn't refresh models: {apiKey.modelsError}
@@ -153,8 +193,8 @@ function ModelRow({
     <li className="grid gap-1">
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="min-w-0 flex-1 break-all font-medium">{model.label ?? model.id}</span>
-        <Badge variant="outline" size="sm">
-          Listed
+        <Badge variant={ACCESS_BADGES[model.access].variant} size="sm">
+          {ACCESS_BADGES[model.access].label}
         </Badge>
         {test === "passed" ? (
           <Badge variant="success" size="sm">
@@ -192,6 +232,14 @@ function ModelRow({
           {usage} <span>· Estimated · this harness only</span>
         </p>
       ) : null}
+      {model.limits?.map((limit) => (
+        <p
+          key={`${limit.quotaId ?? `${limit.unit}:${limit.window}`}:${limit.observedAt}`}
+          className="text-muted-foreground"
+        >
+          {modelLimitText(limit, formatUntil)}
+        </p>
+      ))}
       {limits.map((limit) => (
         <div
           key={`${limit.scope}:${limit.observedAt}`}
@@ -201,7 +249,7 @@ function ModelRow({
             <TooltipTrigger
               render={<span tabIndex={0} className="min-w-0 flex-1 cursor-default" />}
             >
-              {limitText(limit, formatUntil)}
+              {limitText(limit, formatUntil, apiKey.tier?.label)}
             </TooltipTrigger>
             <TooltipPopup side="left" sideOffset={16}>
               <div className="flex flex-col gap-0.5">

@@ -6,6 +6,7 @@ import {
   ApiKeysReadResult,
   type ApiKeyHarnessUsage,
   type ApiKeyLimitView,
+  type ApiKeyModelLimit,
   type ApiKeyModelView,
   type ApiKeysChangeEvent as ChangeEvent,
   type ApiKeysChangePayload as ChangePayload,
@@ -26,12 +27,15 @@ import {
   ApiKeyInvalidError,
   ApiKeyNotFoundError,
   apiKeyExhaustions,
+  apiKeyModelAccess,
+  apiKeyTierEvidence,
   clearApiKeyExhaustion,
   keysSharingLimit,
   openApiKeys,
   readApiKeyUsage,
   recordApiKeyExhaustion,
   usageKey,
+  type ApiKeyExhaustion,
   type ApiKeyStore,
   type ApiKeyUsageTotals,
   type StoredKey,
@@ -92,6 +96,21 @@ const tryPromise = <A>(work: () => Promise<A>) =>
 const iso = (at: number) => new Date(at).toISOString();
 const usageOf = (totals: ApiKeyUsageTotals | undefined): ApiKeyHarnessUsage | undefined =>
   totals === undefined || totals.requests === 0 ? undefined : { ...totals };
+
+/** The limits Google reported that stop this model: its own, and those of the whole project or key. */
+const modelLimits = (model: string, exhaustions: readonly ApiKeyExhaustion[]): ApiKeyModelLimit[] =>
+  exhaustions
+    .filter((entry) => entry.scope !== "model" || entry.model === model)
+    .flatMap((entry) =>
+      (entry.limits ?? []).map((limit): ApiKeyModelLimit => ({
+        ...(limit.allowance === undefined ? {} : { allowance: limit.allowance }),
+        ...(limit.unit === undefined ? {} : { unit: limit.unit }),
+        ...(limit.window === undefined ? {} : { window: limit.window }),
+        ...(limit.quotaId === undefined ? {} : { quotaId: limit.quotaId }),
+        observedAt: entry.observedAt,
+        ...(entry.until === undefined ? {} : { until: entry.until }),
+      })),
+    );
 
 const storedModels = (models: readonly ApiKeyModelListing[], listedAt: string): StoredModel[] => {
   const seen = new Set<string>();
@@ -191,12 +210,22 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
       readonly at: number;
     },
   ): ApiKeyView => {
+    const exhaustions = apiKeyExhaustions(context.root, provider, key.id, context.at);
     const models = key.models.map((model): ApiKeyModelView => {
-      const usage = usageOf(context.usage.byModel.get(usageKey(provider, key.id, model.id)));
+      const modelUsage = context.usage.byModel.get(usageKey(provider, key.id, model.id));
+      const usage = usageOf(modelUsage);
+      const limits = modelLimits(model.id, exhaustions);
       return {
         id: model.id,
         ...(model.label === undefined ? {} : { label: model.label }),
         inPi: context.inPi.has(model.id),
+        access: apiKeyModelAccess({
+          model: model.id,
+          exhaustions,
+          ...(model.tested === undefined ? {} : { testedOk: model.tested.ok }),
+          ...(modelUsage === undefined ? {} : { usedRequests: modelUsage.requests }),
+        }),
+        ...(limits.length === 0 ? {} : { limits }),
         listedAt: model.listedAt,
         ...(model.tested === undefined
           ? {}
@@ -210,22 +239,22 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
         ...(usage === undefined ? {} : { usage }),
       };
     });
-    const limits = apiKeyExhaustions(context.root, provider, key.id, context.at).flatMap(
-      (entry): ApiKeyLimitView[] => {
-        if (entry.model !== undefined && !isModelId(entry.model)) return [];
-        return [
-          {
-            scope: entry.scope,
-            ...(entry.model === undefined ? {} : { model: entry.model }),
-            shared: entry.scope !== "key" && key.group !== undefined,
-            ...(entry.quotaId === undefined ? {} : { quotaId: entry.quotaId }),
-            reason: entry.reason,
-            observedAt: entry.observedAt,
-            ...(entry.until === undefined ? {} : { until: entry.until }),
-          },
-        ];
-      },
-    );
+    const tierEvidence = apiKeyTierEvidence(exhaustions);
+    const limits = exhaustions.flatMap((entry): ApiKeyLimitView[] => {
+      if (entry.model !== undefined && !isModelId(entry.model)) return [];
+      return [
+        {
+          scope: entry.scope,
+          ...(entry.model === undefined ? {} : { model: entry.model }),
+          shared: entry.scope !== "key" && key.group !== undefined,
+          notInTier: entry.notInTier === true,
+          ...(entry.quotaId === undefined ? {} : { quotaId: entry.quotaId }),
+          reason: entry.reason,
+          observedAt: entry.observedAt,
+          ...(entry.until === undefined ? {} : { until: entry.until }),
+        },
+      ];
+    });
     const usage = usageOf(context.usage.byKey.get(usageKey(provider, key.id)));
     return {
       id: key.id,
@@ -236,7 +265,18 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
         adapter?.keyTypes.find((offered) => offered.id === key.keyType)?.label ?? key.keyType,
       ...(key.group === undefined ? {} : { group: key.group }),
       ...(key.account === undefined ? {} : { account: key.account }),
+      ...(tierEvidence === undefined
+        ? {}
+        : {
+            tier: {
+              id: tierEvidence.id,
+              label: "Free tier",
+              quotaId: tierEvidence.quotaId,
+              observedAt: tierEvidence.observedAt,
+            },
+          }),
       models,
+      ...(key.accessCheckedAt === undefined ? {} : { accessCheckedAt: key.accessCheckedAt }),
       ...(key.modelsCheckedAt === undefined ? {} : { modelsCheckedAt: key.modelsCheckedAt }),
       ...(key.modelsError === undefined ? {} : { modelsError: key.modelsError.slice(0, 500) }),
       ...(usage === undefined ? {} : { usage }),
@@ -244,6 +284,46 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
       ...(adapter === undefined ? {} : { usageLink: adapter.usageLink }),
     };
   };
+
+  /**
+   * One small generation with a key and model: forgets this key's old limit on the model so a changed tier
+   * can show, then records the outcome, and any limit Google confirms on every key of the same project.
+   * A failure that is no confirmed limit is recorded as the model's test only when `recordUnconfirmed`.
+   */
+  const testOne = Effect.fn("ApiKeysRpc.testOne")(function* (
+    keys: ApiKeyStore,
+    provider: string,
+    key: StoredKey,
+    adapter: ApiKeyProviderAdapter,
+    secret: string,
+    model: string,
+    recordUnconfirmed: boolean,
+  ) {
+    yield* trySync(() => clearApiKeyExhaustion(stateRoot(), provider, key.id, model));
+    const outcome = yield* tryPromise(() => adapter.testModel(secret, key.keyType, model));
+    yield* trySync(() => {
+      if (!outcome.ok && outcome.exhausted !== undefined) {
+        const at = clock();
+        const observedAt = iso(at);
+        for (const keyId of keysSharingLimit(keys.snapshot(), provider, key.id)) {
+          recordApiKeyExhaustion(
+            stateRoot(),
+            { ...outcome.exhausted, provider, keyId, observedAt },
+            at,
+          );
+        }
+      }
+      if (outcome.ok || outcome.exhausted !== undefined || recordUnconfirmed) {
+        keys.recordTest(
+          provider,
+          key.id,
+          model,
+          outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason.slice(0, 500) },
+        );
+      }
+    });
+    return outcome;
+  });
 
   return {
     read: (
@@ -381,38 +461,49 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
                 }
                 const adapter = yield* trySync(() => adapterFor(payload.provider, key.keyType));
                 const secret = yield* trySync(() => keys.readSecret(payload.provider, payload.id));
-                const outcome = yield* tryPromise(() =>
-                  adapter.testModel(secret, key.keyType, payload.model),
+                const outcome = yield* testOne(
+                  keys,
+                  payload.provider,
+                  key,
+                  adapter,
+                  secret,
+                  payload.model,
+                  true,
                 );
-                yield* trySync(() => {
-                  if (!outcome.ok && outcome.exhausted !== undefined) {
-                    const at = clock();
-                    const observedAt = iso(at);
-                    for (const keyId of keysSharingLimit(
-                      keys.snapshot(),
-                      payload.provider,
-                      payload.id,
-                    )) {
-                      recordApiKeyExhaustion(
-                        stateRoot(),
-                        { ...outcome.exhausted, provider: payload.provider, keyId, observedAt },
-                        at,
-                      );
-                    }
-                  }
-                  keys.recordTest(
-                    payload.provider,
-                    payload.id,
-                    payload.model,
-                    outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason.slice(0, 500) },
-                  );
-                });
                 emit();
                 return {
                   tested: outcome.ok
                     ? { ok: true }
                     : { ok: false, reason: outcome.reason.slice(0, 500) },
                 };
+              }
+              case "checkAccess": {
+                const key = yield* trySync(() => keys.get(payload.provider, payload.id));
+                const adapter = yield* trySync(() => adapterFor(payload.provider, key.keyType));
+                const secret = yield* trySync(() => keys.readSecret(payload.provider, payload.id));
+                const inPi = yield* tryPromise(() => piModels(payload.provider));
+                const checked = { available: 0, notInTier: 0, limited: 0, failed: 0 };
+                // One model at a time: parallel requests could trip the per-minute limits being measured.
+                for (const model of key.models.filter((candidate) => inPi.has(candidate.id))) {
+                  const outcome = yield* testOne(
+                    keys,
+                    payload.provider,
+                    key,
+                    adapter,
+                    secret,
+                    model.id,
+                    false,
+                  );
+                  if (outcome.ok) checked.available += 1;
+                  else if (outcome.exhausted?.notInTier === true) checked.notInTier += 1;
+                  else if (outcome.exhausted !== undefined) checked.limited += 1;
+                  else checked.failed += 1;
+                }
+                yield* trySync(() =>
+                  keys.setAccessCheckedAt(payload.provider, payload.id, iso(clock())),
+                );
+                emit();
+                return { checked };
               }
               case "clearLimit": {
                 yield* trySync(() => {
