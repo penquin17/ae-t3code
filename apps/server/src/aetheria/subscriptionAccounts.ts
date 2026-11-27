@@ -9,22 +9,91 @@ import {
   SubscriptionAccountProvider as Provider,
   type SubscriptionAccountProvider,
 } from "@t3tools/aetheria-contracts";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 export type SubscriptionProvider = SubscriptionAccountProvider;
-const Account = Schema.Struct({ id: AccountId, provider: Provider, label: Label });
-const Store = Schema.Struct({
-  accounts: Schema.Array(Account),
+
+const StoredAccount = Schema.Struct({
+  id: AccountId,
+  label: Label,
+  createdAt: Schema.optionalKey(Schema.String),
+});
+const ProviderState = Schema.Struct({
+  active: Schema.NullOr(AccountId),
+  accounts: Schema.Array(StoredAccount),
+});
+const StoreV2 = Schema.Struct({
+  version: Schema.Literal(2),
+  providers: Schema.Record(Provider, ProviderState),
+});
+const LegacyProvider = Schema.Literals(["anthropic", "openai-codex"]);
+const LegacyAccount = Schema.Struct({
+  id: AccountId,
+  provider: LegacyProvider,
+  label: Label,
+});
+const StoreV1 = Schema.Struct({
+  accounts: Schema.Array(LegacyAccount),
   active: Schema.Struct({
     anthropic: Schema.NullOr(AccountId),
     "openai-codex": Schema.NullOr(AccountId),
   }),
 });
-const decodeStore = Schema.decodeUnknownSync(Schema.fromJsonString(Store));
-const decodeLabel = Schema.decodeUnknownSync(Label);
-const providers = ["anthropic", "openai-codex"] as const;
 
-type State = typeof Store.Type;
+type Stored = typeof StoredAccount.Type;
+type ProviderEntry = typeof ProviderState.Type;
+type State = { readonly version: 2; readonly providers: Record<string, ProviderEntry> };
+type ListedAccount = Stored & { readonly provider: SubscriptionProvider };
+
+export class SubscriptionAccountNotFoundError extends Error {
+  constructor() {
+    super("Subscription account not found");
+    this.name = "SubscriptionAccountNotFoundError";
+  }
+}
+
+export class SubscriptionAccountInvalidError extends Error {
+  constructor(message = "Invalid subscription account operation") {
+    super(message);
+    this.name = "SubscriptionAccountInvalidError";
+  }
+}
+
+const decodeV2 = Schema.decodeUnknownSync(StoreV2);
+const decodeV1 = Schema.decodeUnknownSync(StoreV1);
+const decodeLabel = Schema.decodeUnknownSync(Label);
+const decodeAccountId = Schema.decodeUnknownSync(AccountId);
+const decodeProvider = Schema.decodeUnknownSync(Provider);
+const emptyState = (): State => ({ version: 2, providers: {} });
+
+function stateFromV1(legacy: typeof StoreV1.Type): State {
+  const providers: Record<string, { active: string | null; accounts: Stored[] }> = {
+    anthropic: { active: legacy.active.anthropic, accounts: [] },
+    "openai-codex": { active: legacy.active["openai-codex"], accounts: [] },
+  };
+  for (const account of legacy.accounts) {
+    providers[account.provider]!.accounts.push({ id: account.id, label: account.label });
+  }
+  for (const provider of ["anthropic", "openai-codex"] as const) {
+    const entry = providers[provider]!;
+    if (entry.active !== null && !entry.accounts.some((account) => account.id === entry.active)) {
+      throw new Error("Invalid subscription account registry");
+    }
+  }
+  return { version: 2, providers };
+}
+
+function validateState(state: State): State {
+  for (const [provider, entry] of Object.entries(state.providers)) {
+    decodeProvider(provider);
+    const ids = new Set(entry.accounts.map((account) => account.id));
+    if (ids.size !== entry.accounts.length || (entry.active !== null && !ids.has(entry.active))) {
+      throw new Error("Invalid subscription account registry");
+    }
+  }
+  return state;
+}
 
 export function openSubscriptionAccounts(stateRoot: string, defaultAgentDir?: string) {
   if (
@@ -36,116 +105,201 @@ export function openSubscriptionAccounts(stateRoot: string, defaultAgentDir?: st
     throw new Error("Subscription account roots must be absolute, normalized paths");
   }
   const file = NodePath.join(stateRoot, "subscription-accounts.json");
-  const directoryOf = (account: typeof Account.Type) =>
-    account.id === "default"
+  const directoryOf = (provider: SubscriptionProvider, accountId: string) =>
+    accountId === "default"
       ? defaultAgentDir
-      : NodePath.join(stateRoot, "subscription-accounts", account.provider, account.id);
+      : NodePath.join(stateRoot, "subscription-accounts", provider, accountId);
+
   function read(): State {
     let contents: string;
     try {
       contents = NodeFS.readFileSync(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      return {
-        accounts: providers.map((provider) => ({ id: "default", provider, label: "Default" })),
-        active: { anthropic: "default", "openai-codex": "default" },
-      };
+      return emptyState();
     }
-    const state = decodeStore(contents);
+    const parsed: unknown = JSON.parse(contents);
     if (
-      new Set(state.accounts.map((account) => `${account.provider}:${account.id}`)).size !==
-        state.accounts.length ||
-      providers.some(
-        (provider) =>
-          state.active[provider] !== null &&
-          !state.accounts.some(
-            (account) => account.provider === provider && account.id === state.active[provider],
-          ),
-      )
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "version" in parsed &&
+      parsed.version === 2
     ) {
-      throw new Error("Invalid subscription account registry");
+      return validateState(decodeV2(parsed));
     }
-    return state;
+    return validateState(stateFromV1(decodeV1(parsed)));
   }
 
   function save(state: State) {
     NodeFS.mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
     const temp = `${file}.${NodeCrypto.randomUUID()}.tmp`;
     try {
-      NodeFS.writeFileSync(temp, JSON.stringify(state), { mode: 0o600, flag: "wx" });
+      NodeFS.writeFileSync(temp, JSON.stringify({ version: 2, providers: state.providers }), {
+        mode: 0o600,
+        flag: "wx",
+      });
       NodeFS.renameSync(temp, file);
     } finally {
       NodeFS.rmSync(temp, { force: true });
     }
   }
 
-  const find = (state: State, provider: SubscriptionProvider, id: string | null) =>
-    state.accounts.find((account) => account.provider === provider && account.id === id);
+  const listed = (provider: SubscriptionProvider, account: Stored): ListedAccount => ({
+    ...account,
+    provider,
+  });
+  const entryOf = (state: State, provider: SubscriptionProvider) => state.providers[provider];
+  const find = (state: State, provider: SubscriptionProvider, id: string) =>
+    entryOf(state, provider)?.accounts.find((account) => account.id === id);
   const requireAccount = (state: State, provider: SubscriptionProvider, id: string) => {
     const account = find(state, provider, id);
-    if (!account) throw new Error("Unknown subscription account");
+    if (account === undefined) throw new SubscriptionAccountNotFoundError();
     return account;
+  };
+  const providerState = (
+    state: State,
+    provider: SubscriptionProvider,
+    entry: ProviderEntry | undefined,
+  ): State => {
+    const providers = { ...state.providers };
+    if (entry === undefined) delete providers[provider];
+    else providers[provider] = entry;
+    return { version: 2, providers };
   };
 
   return {
-    list: () => read().accounts,
+    /** One consistent registry view for an account-panel read. */
+    snapshot: () => read(),
+    list: () => {
+      const state = read();
+      return Object.entries(state.providers).flatMap(([provider, entry]) =>
+        entry.accounts.map((account) => listed(decodeProvider(provider), account)),
+      );
+    },
     active(provider: SubscriptionProvider) {
       const state = read();
-      return find(state, provider, state.active[provider]);
+      const entry = entryOf(state, provider);
+      if (entry?.active === null || entry === undefined) return undefined;
+      const account = find(state, provider, entry.active);
+      return account === undefined ? undefined : listed(decodeProvider(provider), account);
+    },
+    hasProvider(provider: SubscriptionProvider) {
+      return entryOf(read(), provider) !== undefined;
     },
     credentialDirectory(provider: SubscriptionProvider, id: string) {
-      return directoryOf(requireAccount(read(), provider, id));
+      requireAccount(read(), provider, id);
+      return directoryOf(provider, id);
     },
-    activeCredentialDirectories(): Readonly<Record<SubscriptionProvider, string | undefined>> {
+    credentialDirectoryFromSnapshot(snapshot: State, provider: SubscriptionProvider, id: string) {
+      requireAccount(snapshot, provider, id);
+      return directoryOf(provider, id);
+    },
+    directoryFor(provider: SubscriptionProvider, id: string) {
+      decodeProvider(provider);
+      decodeAccountId(id);
+      return directoryOf(provider, id);
+    },
+    activeCredentialDirectories(): Readonly<Record<string, string | undefined>> {
       const state = read();
-      const activeDirectory = (provider: SubscriptionProvider) => {
-        const account = find(state, provider, state.active[provider]);
-        return account === undefined ? undefined : directoryOf(account);
-      };
-      return {
-        anthropic: activeDirectory("anthropic"),
-        "openai-codex": activeDirectory("openai-codex"),
-      };
+      return Object.fromEntries(
+        Object.entries(state.providers).map(([provider, entry]) => [
+          provider,
+          entry.active === null ? undefined : directoryOf(provider, entry.active),
+        ]),
+      );
+    },
+    materializeDefault(provider: SubscriptionProvider) {
+      decodeProvider(provider);
+      const state = read();
+      if (entryOf(state, provider) !== undefined) return false;
+      save(
+        providerState(state, provider, {
+          active: "default",
+          accounts: [{ id: "default", label: "Default" }],
+        }),
+      );
+      return true;
     },
     add(provider: SubscriptionProvider, label: string) {
+      decodeProvider(provider);
       const state = read();
-      const account = { id: NodeCrypto.randomUUID(), provider, label: decodeLabel(label.trim()) };
-      NodeFS.mkdirSync(directoryOf(account)!, { recursive: true, mode: 0o700 });
-      save({ ...state, accounts: [...state.accounts, account] });
-      return account;
+      const existing = entryOf(state, provider);
+      const account: Stored = {
+        id: decodeAccountId(NodeCrypto.randomUUID()),
+        label: decodeLabel(label.trim()),
+        createdAt: DateTime.formatIso(DateTime.nowUnsafe()),
+      };
+      const directory = directoryOf(provider, account.id)!;
+      NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      try {
+        save(
+          providerState(state, provider, {
+            active: existing?.active ?? null,
+            accounts: [...(existing?.accounts ?? []), account],
+          }),
+        );
+      } catch (error) {
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+        throw error;
+      }
+      return listed(provider, account);
     },
     select(provider: SubscriptionProvider, id: string) {
+      decodeProvider(provider);
       const state = read();
-      requireAccount(state, provider, id);
-      save({ ...state, active: { ...state.active, [provider]: id } });
+      const existing = entryOf(state, provider);
+      if (existing === undefined && id !== "default") throw new SubscriptionAccountNotFoundError();
+      const accounts = existing?.accounts ?? [{ id: "default", label: "Default" }];
+      if (!accounts.some((account) => account.id === id))
+        throw new SubscriptionAccountNotFoundError();
+      save(providerState(state, provider, { active: id, accounts }));
     },
     rename(provider: SubscriptionProvider, id: string, label: string) {
+      decodeProvider(provider);
       const state = read();
-      const target = requireAccount(state, provider, id);
+      const existing = entryOf(state, provider);
+      if (existing === undefined && id !== "default") throw new SubscriptionAccountNotFoundError();
+      const accounts = existing?.accounts ?? [{ id: "default", label: "Default" }];
+      const target = accounts.find((account) => account.id === id);
+      if (target === undefined) throw new SubscriptionAccountNotFoundError();
       const renamed = { ...target, label: decodeLabel(label.trim()) };
-      save({
-        ...state,
-        accounts: state.accounts.map((account) => (account === target ? renamed : account)),
-      });
+      save(
+        providerState(state, provider, {
+          active: existing?.active ?? (id === "default" ? "default" : null),
+          accounts: accounts.map((account) => (account === target ? renamed : account)),
+        }),
+      );
     },
     remove(provider: SubscriptionProvider, id: string, replacement?: string) {
+      decodeProvider(provider);
+      if (id === "default") throw new SubscriptionAccountInvalidError();
       const state = read();
+      const existing = entryOf(state, provider);
       const target = requireAccount(state, provider, id);
-      const accounts = state.accounts.filter((account) => account !== target);
-      if (state.active[provider] !== id) {
-        save({ ...state, accounts });
-        return;
+      const active = existing!.active;
+      const accounts = existing!.accounts.filter((account) => account !== target);
+      if (active === id && accounts.length > 0) {
+        if (replacement === undefined) {
+          throw new SubscriptionAccountInvalidError(
+            "Select a replacement subscription account before removing the active account",
+          );
+        }
+        if (replacement === id || !accounts.some((account) => account.id === replacement)) {
+          throw new SubscriptionAccountInvalidError();
+        }
+      } else if (replacement !== undefined) {
+        throw new SubscriptionAccountInvalidError();
       }
-      if (
-        replacement !== undefined
-          ? !find({ ...state, accounts }, provider, replacement)
-          : accounts.some((account) => account.provider === provider)
-      ) {
-        throw new Error(
-          "Select a replacement subscription account before removing the active account",
-        );
-      }
-      save({ accounts, active: { ...state.active, [provider]: replacement ?? null } });
+      const nextActive = active === id ? (replacement ?? null) : active;
+      save(
+        providerState(
+          state,
+          provider,
+          accounts.length === 0 ? undefined : { active: nextActive, accounts },
+        ),
+      );
+      const directory = directoryOf(provider, id);
+      if (directory !== undefined) NodeFS.rmSync(directory, { recursive: true, force: true });
     },
   };
 }

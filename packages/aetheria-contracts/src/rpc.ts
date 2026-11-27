@@ -87,8 +87,10 @@ import {
 } from "./regionsOperations.ts";
 import { ClientUsageReadPayload, ClientUsageReadResult } from "./usageOperations.ts";
 import {
+  SubscriptionAccountsChangeEvent,
   SubscriptionAccountsChangePayload,
   SubscriptionAccountsChangeResult,
+  SubscriptionAccountsChangesPayload,
   SubscriptionAccountsError,
   SubscriptionAccountsReadPayload,
   SubscriptionAccountsReadResult,
@@ -129,9 +131,10 @@ export const AETHERIA_WS_METHODS = {
   jobsKill: "aetheria.jobs.kill",
   // M10 step 18 (D14, XC-11): the providers' usage and the route availability of a root's children (a read, `orchestration:read`).
   usageRead: "aetheria.usage.read",
-  // Subscription profile metadata and actions: both account-panel RPCs use the providers-manage scope.
+  // Subscription accounts: read, change, and the change stream all use the providers-manage scope.
   subscriptionAccountsRead: "aetheria.subscriptionAccounts.read",
   subscriptionAccountsChange: "aetheria.subscriptionAccounts.change",
+  subscriptionAccountsChanges: "aetheria.subscriptionAccounts.changes",
   // M10 step 23 (D17, XC-19): the declared region registry. `report` replaces this client's mounted-region set; `read` returns this connection's own stored client. Both are `orchestration:read`: they change only the caller's own record.
   regionsReport: "aetheria.regions.report",
   regionsRead: "aetheria.regions.read",
@@ -337,9 +340,19 @@ const AetheriaSubscriptionAccountsChangeRpc = Rpc.make(
     error: SubscriptionAccountsError,
   },
 ).annotate(Rpc.ParseOptions, STRICT_WIRE);
+const AetheriaSubscriptionAccountsChangesRpc = Rpc.make(
+  AETHERIA_WS_METHODS.subscriptionAccountsChanges,
+  {
+    payload: SubscriptionAccountsChangesPayload,
+    success: SubscriptionAccountsChangeEvent,
+    error: SubscriptionAccountsError,
+    stream: true,
+  },
+).annotate(Rpc.ParseOptions, STRICT_WIRE);
 const AetheriaSubscriptionAccountsRpcGroup = RpcGroup.make(
   AetheriaSubscriptionAccountsReadRpc,
   AetheriaSubscriptionAccountsChangeRpc,
+  AetheriaSubscriptionAccountsChangesRpc,
 );
 
 const AetheriaRegionsReportRpc = Rpc.make(AETHERIA_WS_METHODS.regionsReport, {

@@ -59,6 +59,7 @@ import { makeLaunchFacts } from "./launchFacts.ts";
 import { makeLineageReader } from "./lineageReader.ts";
 import { drainSharedRegionRegistry } from "./regionsState.ts";
 import { makeChildThreadPort } from "./threadPort.ts";
+import { openSubscriptionAccounts } from "./subscriptionAccounts.ts";
 
 const STATE_ROOT_ENV = "AETHERIA_STATE_ROOT";
 const PI_AGENT_DIR_ENV = "AETHERIA_PI_AGENT_DIR";
@@ -66,6 +67,17 @@ const PI_AGENT_DIR_ENV = "AETHERIA_PI_AGENT_DIR";
 const CHECKOUT_ENV = "AETHERIA_CHECKOUT";
 /** The operator's marking of this deployment (M11 U1/D7): `local` turns read-only inspection on; unset or anything else leaves it off. */
 const DEPLOYMENT_ENV = "AETHERIA_DEPLOYMENT";
+
+/** The login folder of each provider's active subscription account; a provider the registry does not list uses Pi's shared login. */
+const activeAccountDirectory = (stateRoot: string, piAgentDir: string) => {
+  let accounts: ReturnType<typeof openSubscriptionAccounts> | undefined;
+  // Opened on first use: a refused directory surfaces as an unknown route, never as a failed Backend start.
+  return (provider: string): string | undefined => {
+    accounts ??= openSubscriptionAccounts(stateRoot, piAgentDir);
+    const active = accounts.activeCredentialDirectories();
+    return Object.hasOwn(active, provider) ? active[provider] : piAgentDir;
+  };
+};
 
 export class AetheriaBackend extends Context.Service<AetheriaBackend, AetheriaBackendService>()(
   "t3/aetheria/aetheriaBackend",
@@ -242,6 +254,8 @@ const makeBackendLayer = (
               providers: {
                 mode: "production" as const,
                 agentDir: options.piAgentDir,
+                // Route checks follow the account Pi uses for each provider now, as its turns do.
+                accountDirectory: activeAccountDirectory(stateRoot, options.piAgentDir),
                 warn: (line: string) => {
                   void runPromise(Effect.logWarning(line)).catch(() => undefined);
                 },

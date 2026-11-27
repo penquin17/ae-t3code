@@ -2,7 +2,10 @@
 import { AuthProvidersManageScope, WsRpcGroup } from "@t3tools/contracts";
 import { AETHERIA_WS_METHODS } from "@t3tools/aetheria-contracts";
 import { assert, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -13,15 +16,14 @@ import {
   SubscriptionAccountsReadResult,
 } from "@t3tools/aetheria-contracts";
 import * as Schema from "effect/Schema";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { RPC_REQUIRED_SCOPES, requiredScopeForRpcMethod } from "../auth/RpcAuthorization.ts";
 import { connectionActor } from "./humanControlRpc.ts";
 import { makeSubscriptionAccountsRpc } from "./subscriptionAccountsRpc.ts";
 import { openSubscriptionAccounts } from "./subscriptionAccounts.ts";
+import { failureReason } from "./subscriptionSignIn.ts";
 
 const AT = "2026-11-14T10:00:00Z";
-const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 const readingFor = (provider: "anthropic" | "openai-codex") => ({
   provider,
   observedAt: AT,
@@ -33,55 +35,39 @@ const readingFor = (provider: "anthropic" | "openai-codex") => ({
 });
 const accountActor = () =>
   connectionActor({ sessionId: "device-account", scopes: [AuthProvidersManageScope] });
+const tempRoot = (prefix: string) => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
 
-it("contracts carry ready explicitly and keep the success values direct", () => {
+it("contracts expose grouped accounts, server-driven sign-in, and an empty changes payload", () => {
   const strict = { onExcessProperty: "error" } as const;
-  const decodeReadPayload = Schema.decodeUnknownSync(
-    SubscriptionAccountsReadPayload as never,
-    strict,
-  );
-  const decodeReadResult = Schema.decodeUnknownSync(
-    SubscriptionAccountsReadResult as never,
-    strict,
-  );
-  const decodeChangePayload = Schema.decodeUnknownSync(
-    SubscriptionAccountsChangePayload as never,
-    strict,
-  );
-  const decodeChangeResult = Schema.decodeUnknownSync(
-    SubscriptionAccountsChangeResult as never,
-    strict,
-  );
+  const decodeReadPayload = Schema.decodeUnknownSync(SubscriptionAccountsReadPayload, strict);
+  const decodeReadResult = Schema.decodeUnknownSync(SubscriptionAccountsReadResult, strict);
+  const decodeChangePayload = Schema.decodeUnknownSync(SubscriptionAccountsChangePayload, strict);
+  const decodeChangeResult = Schema.decodeUnknownSync(SubscriptionAccountsChangeResult, strict);
 
   assert.deepEqual(decodeReadPayload({}), {});
-  assert.deepEqual(decodeReadResult({ accounts: [] }), { accounts: [] });
-  assert.throws(() => decodeReadPayload({ accountOnly: true }));
-  assert.throws(() =>
-    decodeReadResult({
-      accounts: [{ id: "default", provider: "anthropic", label: "Default", active: true }],
-    }),
-  );
+  assert.deepEqual(decodeReadResult({ providers: [], addable: [] }), {
+    providers: [],
+    addable: [],
+  });
+  assert.throws(() => decodeReadPayload({ unexpected: true }));
+  assert.throws(() => decodeReadResult({ accounts: [] }));
   assert.deepEqual(decodeChangePayload({ action: "add", provider: "anthropic", label: "Work" }), {
     action: "add",
     provider: "anthropic",
     label: "Work",
   });
-  assert.throws(() =>
-    decodeChangePayload({ action: "select", provider: "anthropic", id: "default", extra: true }),
-  );
-  assert.deepEqual(
-    decodeChangeResult({
-      signInCommand: "PI_CODING_AGENT_DIR='/private' pi auth login anthropic",
-    }),
-    { signInCommand: "PI_CODING_AGENT_DIR='/private' pi auth login anthropic" },
-  );
+  assert.deepEqual(decodeChangeResult({ accountId: "123e4567-e89b-12d3-a456-426614174000" }), {
+    accountId: "123e4567-e89b-12d3-a456-426614174000",
+  });
+  assert.throws(() => decodeChangeResult({ signInCommand: "pi auth login" }));
 });
 
-it.effect("joins T3's group and checks the providers-manage scope before either handler runs", () =>
+it.effect("protects account reads, changes, and their stream with providers:manage", () =>
   Effect.gen(function* () {
     const methods = [
       AETHERIA_WS_METHODS.subscriptionAccountsRead,
       AETHERIA_WS_METHODS.subscriptionAccountsChange,
+      AETHERIA_WS_METHODS.subscriptionAccountsChanges,
     ];
     for (const method of methods) {
       assert.isTrue(WsRpcGroup.requests.has(method));
@@ -92,7 +78,7 @@ it.effect("joins T3's group and checks the providers-manage scope before either 
       assert.equal(requiredScopeForRpcMethod(method), AuthProvidersManageScope);
     }
 
-    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "aetheria-account-auth-"));
+    const root = tempRoot("aetheria-account-auth-");
     try {
       let profileReads = 0;
       const rpc = makeSubscriptionAccountsRpc({
@@ -107,11 +93,20 @@ it.effect("joins T3's group and checks the providers-manage scope before either 
       const actor = yield* connectionActor({ sessionId: "device-no-scope", scopes: [] });
       const readError = yield* rpc.read(actor, {}).pipe(Effect.flip);
       const changeError = yield* rpc
-        .change(actor, { action: "add", provider: "anthropic", label: "Work" })
+        .change(actor, {
+          action: "add",
+          provider: "anthropic",
+          label: "Work",
+        })
         .pipe(Effect.flip);
+      const streamError = yield* Stream.runHead(rpc.changes(actor, {})).pipe(Effect.flip);
       assert.deepEqual(
-        [readError.code, changeError.code],
-        ["SUBSCRIPTION_ACCOUNTS_NOT_AUTHORIZED", "SUBSCRIPTION_ACCOUNTS_NOT_AUTHORIZED"],
+        [readError.code, changeError.code, streamError.code],
+        [
+          "SUBSCRIPTION_ACCOUNTS_NOT_AUTHORIZED",
+          "SUBSCRIPTION_ACCOUNTS_NOT_AUTHORIZED",
+          "SUBSCRIPTION_ACCOUNTS_NOT_AUTHORIZED",
+        ],
       );
       assert.equal(profileReads, 0);
     } finally {
@@ -120,245 +115,268 @@ it.effect("joins T3's group and checks the providers-manage scope before either 
   }),
 );
 
-it.effect(
-  "reads active usage only, returns Pi sign-in commands, and refuses selecting an unready profile",
-  () =>
-    Effect.gen(function* () {
-      const root = NodeFS.mkdtempSync(
-        NodePath.join(NodeOS.tmpdir(), "aetheria-account-rpc-'quoted-"),
-      );
-      try {
-        const defaultAgentDir = NodePath.join(root, "legacy-pi-agent");
-        const registry = openSubscriptionAccounts(root, defaultAgentDir);
-        const inactive = registry.add("anthropic", "Work");
-        const reads: Array<{
-          provider: string;
-          agentDir: string;
-          includeUsage: boolean | undefined;
-        }> = [];
-        const rpc = makeSubscriptionAccountsRpc({
-          stateRoot: root,
-          defaultAgentDir,
-          profileReader: {
-            readProfile: async ({ provider, agentDir, includeUsage }) => {
-              reads.push({ provider, agentDir, includeUsage });
-              return {
-                ready: true,
-                ...(includeUsage === true ? { reading: readingFor(provider) } : {}),
-              };
-            },
-          },
-        });
-        const actor = yield* accountActor();
-        const snapshot = yield* rpc.read(actor, {});
-        assert.deepEqual(snapshot, {
-          accounts: [
-            {
-              id: "default",
-              provider: "anthropic",
-              label: "Default",
-              active: true,
-              ready: true,
-              reading: readingFor("anthropic"),
-            },
-            {
-              id: "default",
-              provider: "openai-codex",
-              label: "Default",
-              active: true,
-              ready: true,
-              reading: readingFor("openai-codex"),
-            },
-            { ...inactive, active: false, ready: true },
+it("migrates v1 records without invented creation dates and reports generic active directories", () => {
+  const root = tempRoot("aetheria-account-migration-");
+  try {
+    const accountId = "123e4567-e89b-12d3-a456-426614174000";
+    NodeFS.writeFileSync(
+      NodePath.join(root, "subscription-accounts.json"),
+      JSON.stringify({
+        accounts: [{ id: accountId, provider: "anthropic", label: "Legacy" }],
+        active: { anthropic: accountId, "openai-codex": null },
+      }),
+    );
+    const defaultAgentDir = NodePath.join(root, "pi-agent");
+    const migrated = openSubscriptionAccounts(root, defaultAgentDir);
+    assert.deepEqual(migrated.active("anthropic"), {
+      id: accountId,
+      label: "Legacy",
+      provider: "anthropic",
+    });
+    assert.isUndefined(migrated.active("anthropic")?.createdAt);
+    assert.deepEqual(migrated.activeCredentialDirectories(), {
+      anthropic: NodePath.join(root, "subscription-accounts", "anthropic", accountId),
+      "openai-codex": undefined,
+    });
+
+    const freshRoot = NodePath.join(root, "fresh");
+    const fresh = openSubscriptionAccounts(freshRoot, defaultAgentDir);
+    assert.deepEqual(fresh.activeCredentialDirectories(), {});
+    const inactive = fresh.add("custom-provider", "Inactive");
+    assert.match(inactive.createdAt ?? "", /^\d{4}-\d\d-\d\dT.*Z$/);
+    assert.deepEqual(fresh.activeCredentialDirectories(), { "custom-provider": undefined });
+    fresh.select("custom-provider", inactive.id);
+    assert.deepEqual(fresh.activeCredentialDirectories(), {
+      "custom-provider": NodePath.join(
+        freshRoot,
+        "subscription-accounts",
+        "custom-provider",
+        inactive.id,
+      ),
+    });
+    assert.isTrue(fresh.materializeDefault("openai-codex"));
+    assert.isUndefined(fresh.active("openai-codex")?.createdAt);
+    assert.deepEqual(fresh.activeCredentialDirectories(), {
+      "custom-provider": NodePath.join(
+        freshRoot,
+        "subscription-accounts",
+        "custom-provider",
+        inactive.id,
+      ),
+      "openai-codex": defaultAgentDir,
+    });
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.effect("caches active usage reads and Remove deletes the private account directory", () =>
+  Effect.gen(function* () {
+    const root = tempRoot("aetheria-account-usage-");
+    try {
+      const store = openSubscriptionAccounts(root);
+      const account = store.add("anthropic", "Work");
+      const genericAccount = store.add("custom-oauth", "Other");
+      store.select("anthropic", account.id);
+      const directory = store.credentialDirectory("anthropic", account.id)!;
+      NodeFS.writeFileSync(NodePath.join(directory, "auth.json"), "test credential");
+      let now = 0;
+      const usageReads: Array<boolean | undefined> = [];
+      const rpc = makeSubscriptionAccountsRpc({
+        stateRoot: root,
+        now: () => now,
+        profileReader: {
+          listProviders: async () => [
+            { id: "anthropic", label: "Anthropic" },
+            { id: "custom-oauth", label: "Custom OAuth" },
           ],
-        });
-        assert.deepEqual(
-          reads.map((read) => read.includeUsage),
-          [true, true, false],
-        );
-        const renamed = yield* rpc.change(actor, {
-          action: "rename",
-          provider: "anthropic",
-          id: inactive.id,
-          label: "Studio",
-        });
-        assert.deepEqual(renamed, {});
-        const selected = yield* rpc.change(actor, {
-          action: "select",
-          provider: "anthropic",
-          id: inactive.id,
-        });
-        assert.deepEqual(selected, {});
-        assert.equal(openSubscriptionAccounts(root).active("anthropic")?.id, inactive.id);
-
-        const selfReplacement = yield* rpc
-          .change(actor, {
-            action: "remove",
-            provider: "anthropic",
-            id: inactive.id,
-            replacement: inactive.id,
-          })
-          .pipe(Effect.flip);
-        assert.equal(selfReplacement.code, "SUBSCRIPTION_ACCOUNTS_INVALID");
-        const missingReplacement = yield* rpc
-          .change(actor, { action: "remove", provider: "anthropic", id: inactive.id })
-          .pipe(Effect.flip);
-        assert.equal(missingReplacement.code, "SUBSCRIPTION_ACCOUNTS_INVALID");
-        const removed = yield* rpc.change(actor, {
-          action: "remove",
-          provider: "anthropic",
-          id: inactive.id,
-          replacement: "default",
-        });
-        assert.deepEqual(removed, {});
-        assert.equal(openSubscriptionAccounts(root).active("anthropic")?.id, "default");
-        assert.equal(
-          openSubscriptionAccounts(root)
-            .list()
-            .some((account) => account.id === inactive.id),
-          false,
-        );
-        assert.equal(
-          AETHERIA_WS_METHODS.subscriptionAccountsRead,
-          "aetheria.subscriptionAccounts.read",
-        );
-        assert.equal(
-          AETHERIA_WS_METHODS.subscriptionAccountsChange,
-          "aetheria.subscriptionAccounts.change",
-        );
-
-        const pendingRpc = makeSubscriptionAccountsRpc({
-          stateRoot: root,
-          defaultAgentDir,
-          profileReader: { readProfile: async () => ({ ready: false }) },
-        });
-        const added = yield* pendingRpc.change(actor, {
-          action: "add",
-          provider: "openai-codex",
-          label: "Second",
-        });
-        assert.match(added.signInCommand!, /pi auth login openai-codex/);
-        assert.include(added.signInCommand!, windowsHost ? "''" : "'\"'\"'");
-        assert.notInclude(added.signInCommand!, "auth.json");
-
-        const launches: Array<{ agentDir: string; provider: string }> = [];
-        const automatic = makeSubscriptionAccountsRpc({
-          stateRoot: root,
-          defaultAgentDir,
-          startSignIn: async (input) => {
-            launches.push(input);
-            return true;
+          readProfile: async ({ includeUsage }) => {
+            usageReads.push(includeUsage);
+            return {
+              ready: true,
+              ...(includeUsage === true ? { reading: readingFor("anthropic") } : {}),
+            };
           },
-        });
-        const started = yield* automatic.change(actor, {
-          action: "add",
-          provider: "anthropic",
-          label: "Browser sign-in",
-        });
-        assert.deepEqual(started, {});
-        const browserAccount = openSubscriptionAccounts(root)
-          .list()
-          .find((entry) => entry.label === "Browser sign-in")!;
-        assert.deepEqual(launches, [
-          {
-            provider: "anthropic",
-            agentDir: openSubscriptionAccounts(root).credentialDirectory(
-              "anthropic",
-              browserAccount.id,
-            ),
-          },
-        ]);
-        assert.equal(openSubscriptionAccounts(root).active("anthropic")?.id, "default");
-        const pending = openSubscriptionAccounts(root)
-          .list()
-          .find((account) => account.label === "Second")!;
-        const selectionError = yield* pendingRpc
-          .change(actor, {
-            action: "select",
-            provider: pending.provider,
-            id: pending.id,
-          })
-          .pipe(Effect.flip);
-        assert.equal(selectionError.code, "SUBSCRIPTION_ACCOUNTS_NOT_READY");
-        assert.equal(openSubscriptionAccounts(root).active("openai-codex")?.id, "default");
-      } finally {
-        NodeFS.rmSync(root, { recursive: true, force: true });
-      }
-    }),
+        },
+      });
+      const actor = yield* accountActor();
+      const first = yield* rpc.read(actor, {});
+      const cached = yield* rpc.read(actor, {});
+      assert.deepEqual(first.providers[0]?.accounts[0]?.reading, readingFor("anthropic"));
+      assert.deepEqual(cached.providers[0]?.accounts[0]?.reading, readingFor("anthropic"));
+      assert.deepEqual(first.addable, [
+        { id: "anthropic", label: "Anthropic", recommended: true },
+        { id: "custom-oauth", label: "Custom OAuth" },
+      ]);
+      assert.equal(
+        first.providers
+          .find((provider) => provider.id === "custom-oauth")
+          ?.accounts.find((candidate) => candidate.id === genericAccount.id)?.ready,
+        true,
+      );
+      assert.deepEqual(usageReads, [true, false, false, false]);
+      now = 60_000;
+      yield* rpc.read(actor, {});
+      yield* rpc.read(actor, { refreshUsage: true });
+      assert.deepEqual(usageReads, [true, false, false, false, true, false, true, false]);
+
+      yield* rpc.change(actor, { action: "remove", provider: "anthropic", id: account.id });
+      assert.isFalse(NodeFS.existsSync(directory));
+      assert.isUndefined(store.active("anthropic"));
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  }),
 );
 
-it("persists independent active accounts without copying the default login", () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "aetheria-accounts-"));
-  try {
-    const accounts = openSubscriptionAccounts(root);
-    const work = accounts.add("anthropic", "Work");
-    const other = accounts.add("openai-codex", "Other");
-    const workDirectory = accounts.credentialDirectory("anthropic", work.id)!;
-    if (!windowsHost) {
-      assert.equal(NodeFS.statSync(workDirectory).mode & 0o777, 0o700);
+it.effect("relays Pi prompts to the panel and times out without wall-clock waiting", () =>
+  Effect.gen(function* () {
+    const root = tempRoot("aetheria-account-signin-");
+    try {
+      const store = openSubscriptionAccounts(root);
+      const pendingAccount = store.add("openai-codex", "Pending");
+      let promptReady!: () => void;
+      const promptStarted = new Promise<void>((resolve) => {
+        promptReady = resolve;
+      });
+      let timeoutStarted!: () => void;
+      const timeoutFlowStarted = new Promise<void>((resolve) => {
+        timeoutStarted = resolve;
+      });
+      let answerReceived!: (value: string) => void;
+      const received = new Promise<string>((resolve) => {
+        answerReceived = resolve;
+      });
+      const rpc = makeSubscriptionAccountsRpc({
+        stateRoot: root,
+        profileReader: {
+          listProviders: async () => [
+            { id: "anthropic", label: "Anthropic" },
+            { id: "openai-codex", label: "OpenAI Codex" },
+          ],
+          readProfile: async () => ({ ready: false }),
+        },
+        startSignIn: async ({ provider, interaction }) => {
+          if (provider === "anthropic") {
+            const response = interaction.prompt({ type: "text", message: "Paste the code" });
+            promptReady();
+            answerReceived(await response);
+            return;
+          }
+          timeoutStarted();
+          return new Promise<never>(() => {});
+        },
+      });
+      const actor = yield* accountActor();
+      const created = yield* rpc.change(actor, {
+        action: "add",
+        provider: "anthropic",
+        label: "Panel",
+      });
+      const accountId = created.accountId;
+      assert.isString(accountId);
+      yield* Effect.promise(() => promptStarted);
+      const beforeAnswer = yield* rpc.read(actor, {});
+      const prompt = beforeAnswer.providers
+        .find((provider) => provider.id === "anthropic")
+        ?.accounts.find((candidate) => candidate.id === accountId)?.signIn;
+      assert.equal(prompt?.state, "waiting");
+      if (prompt?.state !== "waiting" || prompt.prompt === undefined || accountId === undefined)
+        return;
+      assert.deepEqual(prompt.prompt, {
+        id: prompt.prompt?.id,
+        kind: "text",
+        message: "Paste the code",
+      });
+      yield* rpc.change(actor, {
+        action: "answer",
+        provider: "anthropic",
+        id: accountId,
+        promptId: prompt.prompt.id,
+        value: "one-time-code",
+      });
+      assert.equal(yield* Effect.promise(() => received), "one-time-code");
+
+      yield* rpc.change(actor, {
+        action: "signIn",
+        provider: "openai-codex",
+        id: pendingAccount.id,
+      });
+      yield* Effect.promise(() => timeoutFlowStarted);
+      yield* TestClock.adjust(Duration.minutes(15));
+      const afterTimeout = yield* rpc.read(actor, {});
+      const failed = afterTimeout.providers
+        .find((provider) => provider.id === "openai-codex")
+        ?.accounts.find((candidate) => candidate.id === pendingAccount.id)?.signIn;
+      assert.deepEqual(failed, { state: "failed", message: "Sign-in timed out" });
+      yield* rpc.change(actor, {
+        action: "cancelSignIn",
+        provider: "openai-codex",
+        id: pendingAccount.id,
+      });
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
     }
-    assert.equal(accounts.active("anthropic")?.id, "default");
-    accounts.select("anthropic", work.id);
-    assert.equal(accounts.active("openai-codex")?.id, "default");
-    assert.throws(() => accounts.select("anthropic", other.id), /Unknown subscription account/);
-    accounts.rename("anthropic", work.id, "Studio");
-    assert.throws(() => accounts.remove("anthropic", work.id), /replacement/);
-    const reopened = openSubscriptionAccounts(root);
-    assert.deepEqual(reopened.active("anthropic"), { ...work, label: "Studio" });
-    assert.equal(reopened.active("openai-codex")?.id, "default");
-    assert.notInclude(
-      NodeFS.readFileSync(NodePath.join(root, "subscription-accounts.json"), "utf8"),
-      "auth.json",
-    );
-    reopened.remove("anthropic", work.id, "default");
-    assert.equal(reopened.active("anthropic")?.id, "default");
-    assert.equal(reopened.list().length, 3);
-    reopened.remove("openai-codex", other.id);
-    assert.throws(() => reopened.remove("openai-codex", "default", work.id), /replacement/);
-    reopened.remove("openai-codex", "default");
-    assert.isUndefined(openSubscriptionAccounts(root).active("openai-codex"));
-    assert.equal(openSubscriptionAccounts(root).active("anthropic")?.id, "default");
-  } finally {
-    NodeFS.rmSync(root, { recursive: true, force: true });
-  }
+  }),
+);
+
+it("names why sign-in failed without leaking codes, tokens or URL queries", () => {
+  assert.equal(
+    failureReason(
+      new Error(
+        "Token exchange failed: 400 invalid_grant at https://console.anthropic.com/v1/oauth/token?code=abc&state=xyz\nstack",
+      ),
+    ),
+    "Sign-in failed: Token exchange failed: 400 invalid_grant at https://console.anthropic.com/v1/oauth/token",
+  );
+  assert.equal(
+    failureReason(new Error("bad code sk-ant-oat01-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")),
+    "Sign-in failed: bad code …",
+  );
+  assert.equal(failureReason("not an error"), "Sign-in failed. Try again.");
 });
 
-it("resolves both active credential directories from one registry snapshot", () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "aetheria-account-paths-"));
-  try {
-    const legacy = NodePath.join(root, "pi-agent");
-    const registry = openSubscriptionAccounts(root, legacy);
-    const first = registry.add("anthropic", "Work");
-    const second = registry.add("openai-codex", "Lab");
-    const firstDir = NodePath.join(root, "subscription-accounts", "anthropic", first.id);
-    const secondDir = NodePath.join(root, "subscription-accounts", "openai-codex", second.id);
-    assert.deepEqual(registry.activeCredentialDirectories(), {
-      anthropic: legacy,
-      "openai-codex": legacy,
-    });
-    assert.equal(registry.credentialDirectory("anthropic", first.id), firstDir);
-    assert.throws(
-      () => registry.credentialDirectory("anthropic", second.id),
-      /Unknown subscription account/,
-    );
-    assert.throws(
-      () => registry.credentialDirectory("anthropic", "../pi-agent"),
-      /Unknown subscription account/,
-    );
-    registry.select("anthropic", first.id);
-    const pinned = registry.activeCredentialDirectories();
-    registry.select("openai-codex", second.id);
-    assert.deepEqual(pinned, { anthropic: firstDir, "openai-codex": legacy });
-    assert.deepEqual(registry.activeCredentialDirectories(), {
-      anthropic: firstDir,
-      "openai-codex": secondDir,
-    });
-    registry.remove("openai-codex", "default");
-    registry.remove("openai-codex", second.id);
-    assert.isUndefined(registry.activeCredentialDirectories()["openai-codex"]);
-    assert.isUndefined(openSubscriptionAccounts(root).credentialDirectory("anthropic", "default"));
-    assert.throws(() => openSubscriptionAccounts(root, "relative"), /absolute/);
-  } finally {
-    NodeFS.rmSync(root, { recursive: true, force: true });
-  }
-});
+it.effect("does not keep a failed usage read, so the next read tries again", () =>
+  Effect.gen(function* () {
+    const root = tempRoot("aetheria-account-usage-retry-");
+    try {
+      const store = openSubscriptionAccounts(root);
+      const account = store.add("anthropic", "Work");
+      store.select("anthropic", account.id);
+      const directory = store.credentialDirectory("anthropic", account.id)!;
+      NodeFS.writeFileSync(NodePath.join(directory, "auth.json"), "test credential");
+      const failed = {
+        provider: "anthropic",
+        observedAt: AT,
+        fetchedAt: AT,
+        status: "unavailable" as const,
+        stale: false as const,
+        lastGoodAt: null,
+        failure: "timeout" as const,
+        windows: [] as [],
+      };
+      const answers = [failed, readingFor("anthropic")];
+      let usageReads = 0;
+      const rpc = makeSubscriptionAccountsRpc({
+        stateRoot: root,
+        now: () => 0,
+        profileReader: {
+          listProviders: async () => [{ id: "anthropic", label: "Anthropic" }],
+          readProfile: async ({ includeUsage }) => {
+            if (includeUsage !== true) return { ready: true };
+            usageReads += 1;
+            return { ready: true, reading: answers.shift()! };
+          },
+        },
+      });
+      const actor = yield* accountActor();
+      const first = yield* rpc.read(actor, {});
+      const second = yield* rpc.read(actor, {});
+      assert.equal(first.providers[0]?.accounts[0]?.reading?.status, "unavailable");
+      assert.equal(second.providers[0]?.accounts[0]?.reading?.status, "ok");
+      assert.equal(usageReads, 2);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  }),
+);

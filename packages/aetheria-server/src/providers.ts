@@ -6,6 +6,11 @@
 // The service is created at module start, so a restart begins with empty failure memory.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { AuthInteraction } from "@earendil-works/pi-ai";
+// The pi-ai that Pi's ModelRuntime uses is the copy nested under the coding agent (the top-level one is an older 0.85.1),
+// so its registration hook is imported by relative path, as packages/aetheria-providers' pi-modules.ts does.
+import { registerBunOAuthFlows } from "../../../../../node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/bun-oauth.js";
 
 import {
   SNAPSHOT_DESCRIBE_OPERATION,
@@ -33,6 +38,7 @@ import {
   type RouteCapabilities,
 } from "./library.ts";
 import { PROVIDERS_BACKEND_ENTRY } from "./providersRow.ts";
+import { createAccountAuthPort, createAccountAvailability } from "./accountAvailability.ts";
 
 // The ids and the manifest row are data (providersRow.ts); they are re-exported so this module is the one surface of the providers module.
 export {
@@ -55,11 +61,13 @@ export type ProvidersMode =
       readonly oauth?: ProductionAvailabilityOptions["oauth"];
       /** Test seam for existing parameters such as cache lifetime; production uses the package record. */
       readonly parameters?: ProductionAvailabilityOptions["parameters"];
+      /** The login folder of each provider's active subscription account; absent means every provider uses `agentDir`. */
+      readonly accountDirectory?: (provider: string) => string | undefined;
     }
   | { readonly mode: "fixture"; readonly script?: FxAvScript };
 
 export async function readSubscriptionAccountProfile(input: {
-  readonly provider: "anthropic" | "openai-codex";
+  readonly provider: string;
   readonly agentDir: string;
   readonly includeUsage?: boolean;
 }) {
@@ -74,16 +82,53 @@ export async function readSubscriptionAccountProfile(input: {
   } finally {
     await auth.dispose();
   }
-  if (!ready || !input.includeUsage) return { ready };
+  if (!ready || !input.includeUsage || (provider !== "anthropic" && provider !== "openai-codex")) {
+    return { ready };
+  }
+  const usageProvider = provider;
   const availability = createProductionAvailability({ agentDir, clock: { now: Date.now } });
   try {
-    const reading = (await availability.usage(provider)).find((item) => item.provider === provider);
+    const reading = (await availability.usage(usageProvider)).find(
+      (item) => item.provider === usageProvider,
+    );
     return { ready, ...(reading === undefined ? {} : { reading }) };
   } catch {
     return { ready };
   } finally {
     await availability.dispose();
   }
+}
+
+// Pi loads its OAuth flows by a path relative to its own file, which breaks once the server is bundled;
+// registering them statically (Pi's own hook for bundled builds) works bundled and unbundled.
+registerBunOAuthFlows();
+
+const modelRuntimeAt = (agentDir: string) =>
+  ModelRuntime.create({
+    authPath: NodePath.join(agentDir, "auth.json"),
+    modelsPath: NodePath.join(agentDir, "models.json"),
+    refreshOnCreate: false,
+  });
+
+/** Pi's account providers are discovered from its runtime, not from a maintained provider list. */
+export async function listSubscriptionAccountProviders(agentDir: string) {
+  const runtime = await modelRuntimeAt(agentDir);
+  return runtime
+    .getProviders()
+    .filter((provider) => provider.auth.oauth !== undefined)
+    .map((provider) => ({ id: provider.id, label: provider.name }));
+}
+
+/** Drives Pi's OAuth flow with server callbacks only; this adapter never opens a browser or terminal. */
+export async function startSubscriptionAccountSignIn(input: {
+  readonly provider: string;
+  readonly agentDir: string;
+  readonly interaction: AuthInteraction;
+}) {
+  const runtime = await modelRuntimeAt(input.agentDir);
+  const provider = runtime.getProvider(input.provider);
+  if (provider?.auth.oauth === undefined) throw new Error("Provider does not offer OAuth sign-in");
+  await runtime.login(provider.id, "oauth", input.interaction);
 }
 
 const AGENT_DIR_REFUSED =
@@ -223,14 +268,31 @@ export function createProvidersBackendRegistration(
           });
         } else if ("agentDir" in mode) {
           try {
-            current = createProductionAvailability({
-              clock,
-              agentDir: mode.agentDir,
-              warn: mode.warn,
-              ...(mode.fetch === undefined ? {} : { fetch: mode.fetch }),
-              ...(mode.oauth === undefined ? {} : { oauth: mode.oauth }),
-              ...(mode.parameters === undefined ? {} : { parameters: mode.parameters }),
-            });
+            const at = (agentDir: string) =>
+              createProductionAvailability({
+                clock,
+                agentDir,
+                warn: mode.warn,
+                ...(mode.fetch === undefined ? {} : { fetch: mode.fetch }),
+                ...(mode.oauth === undefined ? {} : { oauth: mode.oauth }),
+                ...(mode.parameters === undefined ? {} : { parameters: mode.parameters }),
+              });
+            // Built first so a refused shared directory is still reported here, at start.
+            const shared = at(mode.agentDir);
+            const directoryFor = mode.accountDirectory;
+            current =
+              directoryFor === undefined
+                ? shared
+                : createAccountAvailability({
+                    defaultDirectory: mode.agentDir,
+                    directoryFor,
+                    make: (agentDir) =>
+                      agentDir === mode.agentDir
+                        ? shared
+                        : agentDir === undefined
+                          ? createProductionAvailability({ clock })
+                          : at(agentDir),
+                  });
           } catch (error) {
             if (!isInvalidAgentDir(error)) throw error;
             // Visible, not silent: the Backend keeps starting, the module answers unknown, and the reason is named without the path.
@@ -248,11 +310,22 @@ export function createProvidersBackendRegistration(
         // refuses was already reported above and leaves search without a store (credential-missing). Fetch needs no credential.
         if (mode.mode === "production" && "agentDir" in mode) {
           try {
-            researchAuth = createPiAuthPort({
-              agentDir: mode.agentDir,
-              warn: mode.warn,
-              ...(mode.oauth === undefined ? {} : { oauth: mode.oauth }),
-            });
+            const portAt = (agentDir: string) =>
+              createPiAuthPort({
+                agentDir,
+                warn: mode.warn,
+                ...(mode.oauth === undefined ? {} : { oauth: mode.oauth }),
+              });
+            const shared = portAt(mode.agentDir);
+            const directoryFor = mode.accountDirectory;
+            // Search signs in with the selected Codex account, as Pi's turns do.
+            researchAuth =
+              directoryFor === undefined
+                ? shared
+                : createAccountAuthPort({
+                    directoryFor,
+                    make: (agentDir) => (agentDir === mode.agentDir ? shared : portAt(agentDir)),
+                  });
           } catch (error) {
             if (!isInvalidAgentDir(error)) throw error;
           }

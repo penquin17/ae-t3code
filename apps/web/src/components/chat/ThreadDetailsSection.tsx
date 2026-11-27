@@ -8,6 +8,7 @@ export function ThreadDetailsSection({
   actions,
   separated = true,
   showHeading = true,
+  headingSize = "default",
   children,
   ...props
 }: Omit<ComponentProps<"section">, "className" | "style" | "title" | "aria-labelledby"> & {
@@ -16,6 +17,8 @@ export function ThreadDetailsSection({
   actions?: ReactNode;
   separated?: boolean;
   showHeading?: boolean;
+  /** `prominent` reads at the size of its rows, for a section whose rows carry their own labels. */
+  headingSize?: "default" | "prominent";
 }) {
   return (
     <section
@@ -37,7 +40,10 @@ export function ThreadDetailsSection({
       >
         <h3
           id={headingId}
-          className="min-w-0 truncate text-2xs font-medium text-muted-foreground select-none"
+          className={cn(
+            "min-w-0 truncate font-medium text-muted-foreground select-none",
+            headingSize === "prominent" ? "text-xs" : "text-2xs",
+          )}
         >
           {title}
         </h3>

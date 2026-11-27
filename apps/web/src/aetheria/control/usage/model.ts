@@ -333,6 +333,13 @@ export interface UsageReadingView {
   readonly fixture: boolean;
 }
 
+/** Why a reading has no current usage, in words; undefined when nothing failed. */
+export function usageFailureText(reading: UsageReadingValue): string | undefined {
+  return reading.failure === undefined
+    ? undefined
+    : (FAILURE_TEXT[reading.failure] ?? reading.failure);
+}
+
 export function readingView(reading: UsageReadingValue): UsageReadingView {
   const failure =
     reading.failure === undefined ? "" : (FAILURE_TEXT[reading.failure] ?? reading.failure);
