@@ -1,0 +1,241 @@
+import type {
+  ApiKeyHarnessUsage,
+  ApiKeyLimitView,
+  ApiKeyModelView,
+  ApiKeyProviderView,
+  ApiKeyView,
+} from "@t3tools/aetheria-contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  addKeyChange,
+  apiKeysFailureText,
+  describeKeyChange,
+  groupModels,
+  harnessUsageLine,
+  limitText,
+  modelTestState,
+  referenceLines,
+  removeKeyWarning,
+  usageHref,
+} from "./apiKeys.logic";
+
+const ID = "11111111-2222-3333-4444-555555555555";
+
+const usage = (overrides: Partial<ApiKeyHarnessUsage> = {}): ApiKeyHarnessUsage => ({
+  requests: 12,
+  inputTokens: 1000,
+  outputTokens: 500,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  ...overrides,
+});
+
+const limit = (overrides: Partial<ApiKeyLimitView> = {}): ApiKeyLimitView => ({
+  scope: "key",
+  shared: false,
+  reason: "Daily quota used up",
+  observedAt: "2026-11-27T10:00:00Z",
+  ...overrides,
+});
+
+const key = (overrides: Partial<ApiKeyView> = {}): ApiKeyView => ({
+  id: ID,
+  label: "Work",
+  type: "api_key",
+  keyType: "ai-studio",
+  keyTypeLabel: "AI Studio",
+  models: [],
+  limits: [],
+  ...overrides,
+});
+
+const model = (overrides: Partial<ApiKeyModelView> = {}): ApiKeyModelView => ({
+  id: "gemini-2.5-pro",
+  inPi: true,
+  listedAt: "2026-11-27T10:00:00Z",
+  ...overrides,
+});
+
+const untilTime = (iso: string) => `at ${iso.slice(11, 16)}`;
+
+describe("harnessUsageLine", () => {
+  it("is absent without usage, and omits the cost when no request carried a price", () => {
+    expect(harnessUsageLine(undefined)).toBeNull();
+    expect(harnessUsageLine(usage())).toBe("12 req · 1.5k tokens");
+  });
+
+  it("adds the estimated cost, small amounts to four places", () => {
+    expect(harnessUsageLine(usage({ estimatedCost: 1.234 }))).toBe("12 req · 1.5k tokens · ~$1.23");
+    expect(harnessUsageLine(usage({ estimatedCost: 0.0042, requests: 1 }))).toBe(
+      "1 req · 1.5k tokens · ~$0.0042",
+    );
+  });
+
+  it("counts every token kind and compacts millions", () => {
+    expect(
+      harnessUsageLine(
+        usage({ inputTokens: 2_000_000, outputTokens: 100_000, cacheReadTokens: 400_000 }),
+      ),
+    ).toBe("12 req · 2.5M tokens");
+  });
+});
+
+describe("limitText", () => {
+  it("labels shared and model limits and ends with the provider's time or 'until cleared'", () => {
+    expect(limitText(limit({ until: "2026-11-28T08:30:00Z" }), untilTime)).toBe(
+      "Limit reached · until at 08:30",
+    );
+    expect(limitText(limit({ shared: true, scope: "project" }), untilTime)).toBe(
+      "Shared · Limit reached · until cleared",
+    );
+    expect(limitText(limit({ scope: "model", model: "gemini-2.5-pro" }), untilTime)).toBe(
+      "Limit reached: gemini-2.5-pro · until cleared",
+    );
+  });
+
+  it("falls back to the raw time when it cannot be formatted", () => {
+    expect(limitText(limit({ until: "soon" }), () => "")).toBe("Limit reached · until soon");
+  });
+});
+
+describe("models", () => {
+  it("lists Pi-known models first and keeps each group's order", () => {
+    const grouped = groupModels([
+      model({ id: "a", inPi: false }),
+      model({ id: "b" }),
+      model({ id: "c", inPi: false }),
+      model({ id: "d" }),
+    ]);
+    expect(grouped.usable.map((item) => item.id)).toEqual(["b", "d"]);
+    expect(grouped.notUsable.map((item) => item.id)).toEqual(["a", "c"]);
+  });
+
+  it("keeps Listed apart from Tested; a failed test is its own state", () => {
+    expect(modelTestState(model())).toBe("untested");
+    expect(modelTestState(model({ tested: { at: "t", ok: true } }))).toBe("passed");
+    expect(modelTestState(model({ tested: { at: "t", ok: false, reason: "quota" } }))).toBe(
+      "failed",
+    );
+  });
+});
+
+describe("usageHref", () => {
+  it("opens only https links", () => {
+    expect(usageHref("https://aistudio.google.com/usage")).toBe(
+      "https://aistudio.google.com/usage",
+    );
+    expect(usageHref("javascript:alert(1)")).toBeNull();
+    expect(usageHref("http://example.com")).toBeNull();
+    expect(usageHref("not a url")).toBeNull();
+    expect(usageHref(undefined)).toBeNull();
+  });
+});
+
+describe("referenceLines", () => {
+  it("shows only the references that exist", () => {
+    expect(referenceLines(key())).toEqual([]);
+    expect(
+      referenceLines(
+        key({ group: { id: "proj-1", type: "project" }, account: { id: "a1", label: "Ann" } }),
+      ),
+    ).toEqual(["Project: proj-1", "Account: Ann"]);
+  });
+});
+
+describe("addKeyChange", () => {
+  const draft = {
+    provider: "google",
+    keyType: "ai-studio",
+    label: " Work ",
+    secret: " AIza-secret-value \n",
+    projectId: "",
+  };
+
+  it("trims the label and secret and records no group for a blank project id", () => {
+    expect(addKeyChange(draft)).toEqual({
+      action: "add",
+      provider: "google",
+      keyType: "ai-studio",
+      label: "Work",
+      secret: "AIza-secret-value",
+    });
+  });
+
+  it("records a typed project id as the project group", () => {
+    expect(addKeyChange({ ...draft, projectId: " my-project " })?.group).toEqual({
+      id: "my-project",
+      type: "project",
+    });
+  });
+
+  it("refuses what the server would refuse", () => {
+    expect(addKeyChange({ ...draft, secret: "short" })).toBeNull();
+    expect(addKeyChange({ ...draft, secret: "has a space inside" })).toBeNull();
+    expect(addKeyChange({ ...draft, label: "  " })).toBeNull();
+    expect(addKeyChange({ ...draft, keyType: "" })).toBeNull();
+  });
+});
+
+describe("describeKeyChange", () => {
+  const blank = { id: "", label: "" };
+
+  it("sends nothing when no field differs", () => {
+    expect(describeKeyChange("google", key(), { group: blank, account: blank })).toBeNull();
+    const withGroup = key({ group: { id: "p", label: "Proj", type: "project" } });
+    expect(
+      describeKeyChange("google", withGroup, {
+        group: { id: "p", label: "Proj" },
+        account: blank,
+      }),
+    ).toBeNull();
+  });
+
+  it("sets a new project group, clears an emptied one, and keeps an untouched field out", () => {
+    expect(
+      describeKeyChange("google", key(), { group: { id: " p ", label: "" }, account: blank }),
+    ).toEqual({
+      action: "describe",
+      provider: "google",
+      id: ID,
+      group: { id: "p", type: "project" },
+    });
+    const withBoth = key({ group: { id: "p", type: "project" }, account: { id: "a" } });
+    expect(
+      describeKeyChange("google", withBoth, { group: blank, account: { id: "a", label: "" } }),
+    ).toEqual({
+      action: "describe",
+      provider: "google",
+      id: ID,
+      group: null,
+    });
+  });
+});
+
+describe("apiKeysFailureText", () => {
+  it("names the provider that refused a key and never anything else from the failure", () => {
+    expect(apiKeysFailureText("API_KEYS_KEY_REJECTED", "Google")).toBe(
+      "Google refused this key. Check it and try again.",
+    );
+    expect(apiKeysFailureText("API_KEYS_KEY_REJECTED")).toBe(
+      "The provider refused this key. Check it and try again.",
+    );
+    expect(apiKeysFailureText("something else")).toContain("Refresh");
+  });
+});
+
+describe("removeKeyWarning", () => {
+  it("warns only when the removed key is the provider's active one", () => {
+    const other = key({ id: "99999999-2222-3333-4444-555555555555" });
+    const provider: ApiKeyProviderView = {
+      id: "google",
+      label: "Google",
+      activeId: ID,
+      keys: [key(), other],
+    };
+    expect(removeKeyWarning(provider, key())).toBe(
+      "No key will be active for Google until you choose one.",
+    );
+    expect(removeKeyWarning(provider, other)).toBeNull();
+  });
+});
