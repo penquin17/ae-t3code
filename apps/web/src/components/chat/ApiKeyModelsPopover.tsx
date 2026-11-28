@@ -7,13 +7,11 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  ACCESS_BADGES,
   checkSummary,
-  groupModels,
   harnessUsageLine,
+  hiddenSummary,
+  modelGroups,
   modelLimits,
-  modelLimitSummary,
-  modelTestState,
 } from "./apiKeys.logic";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import type { ApiKeysState } from "./useApiKeys";
@@ -34,7 +32,8 @@ export function ApiKeyModelsPopover({
   readonly state: ApiKeysState;
   readonly formatUntil: (iso: string) => string;
 }) {
-  const { usable, notUsable } = groupModels(apiKey.models);
+  const { usable, notUsable, hidden } = modelGroups(apiKey.models);
+  const hiddenLine = hiddenSummary(hidden);
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   // The server runs the check in the background and reports progress on the key, so it survives a reload.
@@ -74,7 +73,7 @@ export function ApiKeyModelsPopover({
         aria-label={`Models for ${apiKey.label}`}
         render={<ThreadDetailsControl part="meta" />}
       >
-        Models ({apiKey.models.length})
+        Models ({usable.length} usable)
         <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
       </PopoverTrigger>
       <PopoverPopup side="left" align="start" padding="compact" width="md">
@@ -87,10 +86,12 @@ export function ApiKeyModelsPopover({
               size="xs"
               variant="outline"
               title={CHECK_ACCESS_WARNING}
-              disabled={checking || state.busy || !state.canChange || usable.length === 0}
+              disabled={
+                checking || state.busy || !state.canChange || usable.length + notUsable.length === 0
+              }
               onClick={checkAccess}
             >
-              {checking ? "Checking…" : "Check access"}
+              {checking ? "Checking…" : "Check again"}
             </Button>
           </div>
           {checkedLine ? <p className="text-muted-foreground">{checkedLine}</p> : null}
@@ -106,23 +107,39 @@ export function ApiKeyModelsPopover({
           ) : null}
           {usable.length > 0 ? (
             <ModelGroup
-              title={null}
+              title="Usable"
               models={usable}
               providerId={providerId}
               apiKey={apiKey}
               state={state}
-              formatUntil={formatUntil}
             />
           ) : null}
           {notUsable.length > 0 ? (
             <ModelGroup
-              title="Not usable in Pi"
+              title="Not usable"
               models={notUsable}
               providerId={providerId}
               apiKey={apiKey}
               state={state}
-              formatUntil={formatUntil}
             />
+          ) : null}
+          {hiddenLine ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<p tabIndex={0} className="cursor-default text-muted-foreground" />}
+              >
+                {hiddenLine.line}
+              </TooltipTrigger>
+              <TooltipPopup side="left" sideOffset={16}>
+                <div className="flex max-w-80 flex-col gap-0.5">
+                  {hiddenLine.details.map((detail) => (
+                    <span key={detail} className="text-foreground">
+                      {detail}
+                    </span>
+                  ))}
+                </div>
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
         </div>
       </PopoverPopup>
@@ -136,18 +153,16 @@ function ModelGroup({
   providerId,
   apiKey,
   state,
-  formatUntil,
 }: {
-  readonly title: string | null;
+  readonly title: string;
   readonly models: readonly ApiKeyModelView[];
   readonly providerId: string;
   readonly apiKey: ApiKeyView;
   readonly state: ApiKeysState;
-  readonly formatUntil: (iso: string) => string;
 }) {
   return (
     <div className="grid gap-1.5">
-      {title ? <h4 className="font-medium text-muted-foreground">{title}</h4> : null}
+      <h4 className="font-medium text-muted-foreground">{title}</h4>
       <ul className="grid gap-2">
         {models.map((model) => (
           <ModelRow
@@ -156,7 +171,6 @@ function ModelGroup({
             providerId={providerId}
             apiKey={apiKey}
             state={state}
-            formatUntil={formatUntil}
           />
         ))}
       </ul>
@@ -169,34 +183,21 @@ function ModelRow({
   providerId,
   apiKey,
   state,
-  formatUntil,
 }: {
   readonly model: ApiKeyModelView;
   readonly providerId: string;
   readonly apiKey: ApiKeyView;
   readonly state: ApiKeysState;
-  readonly formatUntil: (iso: string) => string;
 }) {
-  const test = modelTestState(model);
   const usage = harnessUsageLine(model.usage);
-  const limitSummary = modelLimitSummary(model, modelLimits(apiKey, model.id), formatUntil);
+  const hasLimit = (model.limits?.length ?? 0) > 0 || modelLimits(apiKey, model.id).length > 0;
   return (
     <li className="grid gap-1">
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="min-w-0 flex-1 break-all font-medium">{model.label ?? model.id}</span>
-        <Badge variant={ACCESS_BADGES[model.access].variant} size="sm">
-          {ACCESS_BADGES[model.access].label}
+        <Badge variant={model.usable ? "success" : "secondary"} size="sm">
+          {model.usable ? "Usable" : "Not usable"}
         </Badge>
-        {test === "passed" ? (
-          <Badge variant="success" size="sm">
-            Tested ✓
-          </Badge>
-        ) : null}
-        {test === "failed" && limitSummary === null ? (
-          <Badge variant="error" size="sm">
-            Test failed
-          </Badge>
-        ) : null}
         <Button
           size="xs"
           variant="outline"
@@ -215,53 +216,34 @@ function ModelRow({
           Test
         </Button>
       </div>
-      {model.tested?.ok === false && model.tested.reason && limitSummary === null ? (
-        <ReasonLine text={model.tested.reason} />
-      ) : null}
-      {model.checkError && limitSummary === null ? (
-        <ReasonLine text={`Check failed: ${model.checkError.reason}`} />
-      ) : null}
-      {usage ? (
+      {model.usable && usage ? (
         <p className="text-muted-foreground">
           {usage} <span>· Estimated · this harness only</span>
         </p>
       ) : null}
-      {limitSummary ? (
-        <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-          <Tooltip>
-            <TooltipTrigger
-              render={<span tabIndex={0} className="min-w-0 flex-1 cursor-default truncate" />}
+      {!model.usable && (model.usableReason || hasLimit) ? (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <div className="min-w-0 flex-1">
+            {model.usableReason ? <ReasonLine text={model.usableReason} /> : null}
+          </div>
+          {hasLimit ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={state.busy || !state.canChange}
+              aria-label={`Clear limit on ${model.id}`}
+              onClick={() =>
+                void state.update({
+                  action: "clearLimit",
+                  provider: providerId,
+                  id: apiKey.id,
+                  model: model.id,
+                })
+              }
             >
-              {limitSummary.line}
-            </TooltipTrigger>
-            {limitSummary.details.length > 0 ? (
-              <TooltipPopup side="left" sideOffset={16}>
-                <div className="flex max-w-80 flex-col gap-0.5">
-                  {limitSummary.details.map((detail) => (
-                    <span key={detail} className="text-foreground">
-                      {detail}
-                    </span>
-                  ))}
-                </div>
-              </TooltipPopup>
-            ) : null}
-          </Tooltip>
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={state.busy || !state.canChange}
-            aria-label={`Clear limit on ${model.id}`}
-            onClick={() =>
-              void state.update({
-                action: "clearLimit",
-                provider: providerId,
-                id: apiKey.id,
-                model: model.id,
-              })
-            }
-          >
-            Clear
-          </Button>
+              Clear
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </li>

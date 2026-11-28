@@ -589,6 +589,149 @@ export function apiKeyTierEvidence(entries: readonly ApiKeyExhaustion[]) {
   return undefined;
 }
 
+/**
+ * A model's family and version from its id: the first plain number is the version, and the family is the
+ * rest without `preview` or a `MM-YYYY` date, so `gemini-3.8-flash` and `gemini-3-flash-preview` are both
+ * `gemini-flash`. Google's `version` field is no help (it reads `3.0` for 3.8 Flash), and the `-latest`
+ * aliases name no target, so they are not models of a family here.
+ */
+function modelFamily(
+  modelId: string,
+):
+  | { readonly family: string; readonly version: readonly number[]; readonly preview: boolean }
+  | undefined {
+  if (modelId.endsWith("-latest")) return undefined;
+  const tokens = modelId.split("-");
+  const kept: string[] = [];
+  let version: number[] | undefined;
+  let preview = false;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!;
+    if (token === "preview") {
+      preview = true;
+      continue;
+    }
+    if (/^\d{2}$/.test(token) && /^\d{4}$/.test(tokens[index + 1] ?? "")) {
+      index++;
+      continue;
+    }
+    if (version === undefined && /^\d+(?:\.\d+)?$/.test(token)) {
+      version = token.split(".").map(Number);
+      continue;
+    }
+    kept.push(token);
+  }
+  return { family: kept.join("-"), version: version ?? [], preview };
+}
+
+const newerThan = (
+  left: NonNullable<ReturnType<typeof modelFamily>>,
+  right: NonNullable<ReturnType<typeof modelFamily>>,
+) => {
+  for (let index = 0; index < Math.max(left.version.length, right.version.length); index++) {
+    const difference = (left.version[index] ?? 0) - (right.version[index] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return !left.preview && right.preview;
+};
+
+/** The newest model of each family among `modelIds`, keyed by model id; aliases belong to none. */
+export function newestOfFamilies(modelIds: readonly string[]): ReadonlyMap<string, string> {
+  const newest = new Map<
+    string,
+    { readonly id: string; readonly parsed: NonNullable<ReturnType<typeof modelFamily>> }
+  >();
+  for (const id of modelIds) {
+    const parsed = modelFamily(id);
+    if (parsed === undefined) continue;
+    const current = newest.get(parsed.family);
+    if (current === undefined || newerThan(parsed, current.parsed))
+      newest.set(parsed.family, { id, parsed });
+  }
+  const byModel = new Map<string, string>();
+  for (const id of modelIds) {
+    const parsed = modelFamily(id);
+    if (parsed !== undefined) byModel.set(id, newest.get(parsed.family)!.id);
+  }
+  return byModel;
+}
+
+export type ApiKeyModelUse =
+  | { readonly usable: true }
+  | { readonly usable: false; readonly reason: string; readonly olderThan?: string };
+
+/**
+ * Whether a turn may offer each model of a key. Only the newest model of a family is offered, and only once
+ * its last check or test answered: an exclusion, a used-up quota, an overload or an unanswered check all
+ * make it not usable, with the reason. `candidates` are the models a turn could use at all (Pi's catalog).
+ */
+export function apiKeyModelUses(input: {
+  readonly key: StoredKey;
+  readonly exhaustions: readonly ApiKeyExhaustion[];
+  readonly candidates: ReadonlySet<string>;
+  readonly tierLabel?: string;
+  readonly formatUntil?: (iso: string) => string;
+}): ReadonlyMap<string, ApiKeyModelUse> {
+  const ids = input.key.models.map((model) => model.id).filter((id) => input.candidates.has(id));
+  const newest = newestOfFamilies(ids);
+  const labels = new Map(input.key.models.map((model) => [model.id, model.label ?? model.id]));
+  const uses = new Map<string, ApiKeyModelUse>();
+  for (const model of input.key.models) {
+    if (!input.candidates.has(model.id)) continue;
+    const top = newest.get(model.id);
+    if (top === undefined) {
+      uses.set(model.id, {
+        usable: false,
+        reason: "An alias; its family's newest model is offered instead.",
+      });
+      continue;
+    }
+    if (top !== model.id) {
+      uses.set(model.id, {
+        usable: false,
+        reason: `Older than ${labels.get(top)}.`,
+        olderThan: top,
+      });
+      continue;
+    }
+    const covering = input.exhaustions.filter(
+      (entry) => entry.scope !== "model" || entry.model === model.id,
+    );
+    const excluded = covering.find((entry) => entry.notInTier === true);
+    if (excluded !== undefined) {
+      uses.set(model.id, {
+        usable: false,
+        reason: `Not in ${input.tierLabel ?? "this key's tier"}.`,
+      });
+      continue;
+    }
+    const usedUp = covering[0];
+    if (usedUp !== undefined) {
+      const until =
+        usedUp.until === undefined
+          ? undefined
+          : (input.formatUntil?.(usedUp.until) ?? usedUp.until);
+      uses.set(model.id, {
+        usable: false,
+        reason: until === undefined ? "Quota used up." : `Quota used up; resets ${until}.`,
+      });
+      continue;
+    }
+    const tested = model.tested;
+    const checkError = model.checkError;
+    if (checkError !== undefined && (tested === undefined || checkError.at >= tested.at)) {
+      uses.set(model.id, { usable: false, reason: checkError.reason });
+    } else if (tested === undefined) {
+      uses.set(model.id, { usable: false, reason: "Not checked yet." });
+    } else if (!tested.ok) {
+      uses.set(model.id, { usable: false, reason: tested.reason ?? "The last test failed." });
+    } else {
+      uses.set(model.id, { usable: true });
+    }
+  }
+  return uses;
+}
+
 export type ApiKeyModelAccess = "listed" | "available" | "not-in-tier" | "limited";
 
 /**

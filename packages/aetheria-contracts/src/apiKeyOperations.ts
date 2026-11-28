@@ -95,6 +95,15 @@ export const ApiKeyModelView = Schema.Struct({
   label: Schema.optionalKey(Text(200)),
   /** Whether Pi's model catalog knows this model, so a turn can use it. */
   inPi: Schema.Boolean,
+  /**
+   * Whether a turn is offered this model with this key: only the newest model of its family, and only once
+   * its last check answered. The picker hides every model that is not usable.
+   */
+  usable: Schema.Boolean,
+  /** Why it is not usable: not in the tier, quota used up, overloaded, not checked yet, or an older version. */
+  usableReason: Schema.optionalKey(Text(500)),
+  /** For an older version: the newest model of its family, offered instead. */
+  olderThan: Schema.optionalKey(ApiKeyModelId),
   access: ApiKeyModelAccess,
   /** Present once Google has reported a limit for this model on this key. */
   limits: Schema.optionalKey(Schema.Array(ApiKeyModelLimit)),

@@ -13,15 +13,20 @@ import type {
   ApiKeysChangeResult as ChangeResult,
   ApiKeysReadResult,
 } from "@t3tools/aetheria-contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Stream from "effect/Stream";
 import { aetheriaSendResult } from "../../aetheria/connection/sendResult";
 import { useSuppliedRead } from "../../aetheria/control/jobs/useSuppliedRead";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { API_KEYS_GENERIC_FAILURE, apiKeysFailureText } from "./apiKeys.logic";
+import {
+  API_KEYS_GENERIC_FAILURE,
+  apiKeysFailureText,
+  offeredModelsSignature,
+} from "./apiKeys.logic";
 
 const readKeys = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "aetheria:api-keys:read",
@@ -88,6 +93,29 @@ export function useApiKeys(environmentId: string) {
   useEffect(() => {
     if (AsyncResult.isSuccess(signal)) void refresh();
   }, [refresh, signal]);
+
+  // The model picker reads Pi's model list once per provider refresh, so a change in the models a key may
+  // offer (a check finishing, another key made active) refreshes the Pi provider, and only that one.
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(env));
+  const piInstances = serverProviders
+    .filter((provider) => provider.driver === "pi")
+    .map((provider) => provider.instanceId);
+  const offered = result.view.tag === "read" ? offeredModelsSignature(result.view.value) : null;
+  const lastOffered = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the picker lives in the server's provider snapshot, outside React; a changed offer must refresh it
+  useEffect(() => {
+    if (offered === null) return;
+    const previous = lastOffered.current;
+    lastOffered.current = offered;
+    if (previous === null || previous === offered) return;
+    for (const instanceId of piInstances) {
+      void refreshProviders({ environmentId: env, input: { instanceId } });
+    }
+  }, [offered, piInstances, refreshProviders, env]);
 
   /** Sends one change and reads again. The secret in `input` goes only to the call; no state, log or message keeps it. */
   async function update(input: Change, providerLabel?: string): Promise<ChangeResult | null> {

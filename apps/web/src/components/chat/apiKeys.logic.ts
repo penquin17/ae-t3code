@@ -3,13 +3,12 @@ import {
   ApiKeySecret,
   type ApiKeyHarnessUsage,
   type ApiKeyLimitView,
-  type ApiKeyModelAccess,
-  type ApiKeyModelLimit,
   type ApiKeyModelView,
   type ApiKeyProviderView,
   type ApiKeyReference,
   type ApiKeyView,
   type ApiKeysChangePayload,
+  type ApiKeysReadResult,
 } from "@t3tools/aetheria-contracts";
 import * as Schema from "effect/Schema";
 
@@ -82,45 +81,67 @@ export function modelLimits(key: ApiKeyView, modelId: string): readonly ApiKeyLi
   return key.limits.filter((limit) => limit.model === modelId);
 }
 
-const ACCESS_RANK: Record<ApiKeyModelAccess, number> = {
-  available: 0,
-  listed: 1,
-  limited: 2,
-  "not-in-tier": 3,
-};
-
-/** Models Pi knows come first; the rest are not usable in a turn. Each group runs by access, then keeps the provider's order. */
-export function groupModels(models: readonly ApiKeyModelView[]) {
-  const byAccess = (group: readonly ApiKeyModelView[]) =>
-    [...group].sort((a, b) => ACCESS_RANK[a.access] - ACCESS_RANK[b.access]);
-  return {
-    usable: byAccess(models.filter((model) => model.inPi)),
-    notUsable: byAccess(models.filter((model) => !model.inPi)),
-  };
+interface HiddenModels {
+  readonly older: readonly { readonly model: ApiKeyModelView; readonly newest: string }[];
+  readonly notInPi: readonly ApiKeyModelView[];
 }
 
-export const ACCESS_BADGES: Record<
-  ApiKeyModelAccess,
-  { readonly label: string; readonly variant: "success" | "outline" | "warning" | "secondary" }
-> = {
-  available: { label: "Available", variant: "success" },
-  listed: { label: "Listed", variant: "outline" },
-  limited: { label: "Limit reached", variant: "warning" },
-  "not-in-tier": { label: "Not in tier", variant: "secondary" },
-};
+const modelName = (model: ApiKeyModelView) => model.label ?? model.id;
 
-/** What Google reported for a model, such as `0 requests/day · resets …`; each part Google left out is left out here. */
-export function modelLimitText(
-  limit: ApiKeyModelLimit,
-  formatUntil: (iso: string) => string,
-): string {
-  const unit = limit.unit === "requests" ? "requests" : limit.unit ? "input tokens" : undefined;
-  const amount = [limit.allowance === undefined ? undefined : compact(limit.allowance), unit]
-    .filter((part) => part !== undefined)
-    .join(" ");
-  const allowance = `${amount || "limit"}${limit.window ? `/${limit.window}` : ""}`;
-  const until = limit.until ? formatUntil(limit.until) || limit.until : null;
-  return until ? `${allowance} · resets ${until}` : allowance;
+/**
+ * Splits a key's models by what a turn is offered, keeping the provider's order: usable ones, unusable
+ * newest ones Pi can run (each with its reason), and the models that are not offered at all — older versions
+ * (with the newest label) and models Pi can't run.
+ */
+export function modelGroups(models: readonly ApiKeyModelView[]) {
+  const usable: ApiKeyModelView[] = [];
+  const notUsable: ApiKeyModelView[] = [];
+  const older: { model: ApiKeyModelView; newest: string }[] = [];
+  const notInPi: ApiKeyModelView[] = [];
+  for (const model of models) {
+    if (model.usable) usable.push(model);
+    else if (model.olderThan !== undefined) {
+      const newest = models.find((candidate) => candidate.id === model.olderThan);
+      older.push({ model, newest: newest ? modelName(newest) : model.olderThan });
+    } else if (model.inPi) notUsable.push(model);
+    else notInPi.push(model);
+  }
+  return { usable, notUsable, hidden: { older, notInPi } satisfies HiddenModels };
+}
+
+/**
+ * What the model picker should offer, as one comparable string: per provider, the active key and its usable
+ * models. When it changes, the Pi provider's model list is stale and must be refreshed.
+ */
+export function offeredModelsSignature(result: ApiKeysReadResult): string {
+  return result.providers
+    .map((provider) => {
+      const active = provider.keys.find((key) => key.id === provider.activeId);
+      const usable = active?.models.filter((model) => model.usable).map((model) => model.id) ?? [];
+      return `${provider.id}:${provider.activeId ?? ""}:${[...usable].sort().join(",")}`;
+    })
+    .sort()
+    .join("|");
+}
+
+/** `2 older versions and 1 model Pi can't run aren't offered` with the models in `details`; null when nothing is hidden. */
+export function hiddenSummary(
+  hidden: HiddenModels,
+): { readonly line: string; readonly details: readonly string[] } | null {
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  const parts = [
+    hidden.older.length > 0 ? plural(hidden.older.length, "older version") : null,
+    hidden.notInPi.length > 0 ? `${plural(hidden.notInPi.length, "model")} Pi can't run` : null,
+  ].filter((part) => part !== null);
+  if (parts.length === 0) return null;
+  const single = hidden.older.length + hidden.notInPi.length === 1;
+  return {
+    line: `${parts.join(" and ")} ${single ? "isn't" : "aren't"} offered`,
+    details: [
+      ...hidden.older.map(({ model, newest }) => `${modelName(model)} → ${newest}`),
+      ...hidden.notInPi.map(modelName),
+    ],
+  };
 }
 
 /**
@@ -158,34 +179,6 @@ export function keyLimitLines(
   ];
 }
 
-const LIMIT_RANK = (limit: ApiKeyModelLimit) =>
-  (limit.unit === "requests" ? 0 : limit.unit === undefined ? 2 : 1) * 3 +
-  (limit.window === "day" ? 0 : limit.window === "minute" ? 1 : 2);
-
-/**
- * One line for a limited or excluded model: its main limit (requests per day first) on the row, the rest
- * and Google's own text in a tooltip, so a list of excluded models stays one line each.
- */
-export function modelLimitSummary(
-  model: ApiKeyModelView,
-  keyLimits: readonly ApiKeyLimitView[],
-  formatUntil: (iso: string) => string,
-): { readonly line: string; readonly details: readonly string[] } | null {
-  const limits = [...(model.limits ?? [])].sort((a, b) => LIMIT_RANK(a) - LIMIT_RANK(b));
-  if (limits.length === 0 && keyLimits.length === 0) return null;
-  const main = limits[0];
-  const line = main
-    ? modelLimitText(main, formatUntil)
-    : keyLimits[0]!.until
-      ? `until ${formatUntil(keyLimits[0]!.until) || keyLimits[0]!.until}`
-      : "Limit reached";
-  const details = [
-    ...limits.slice(1).map((limit) => modelLimitText(limit, formatUntil)),
-    ...keyLimits.flatMap((limit) => limitDetails(limit)),
-  ];
-  return { line, details: [...new Set(details)] };
-}
-
 /**
  * Check access progress or outcome, such as `Checking 4 of 22 · 2 available` or
  * `3 available · 41 not in tier · 1 failed`; zero parts are left out.
@@ -208,12 +201,6 @@ export function checkSummary(checked: NonNullable<ApiKeyView["accessCheck"]>): s
 export function tierTooltip(tier: NonNullable<ApiKeyView["tier"]>, providerLabel: string): string {
   const source = `From ${providerLabel}'s quota errors`;
   return tier.quotaId ? `${source} · ${tier.quotaId}` : source;
-}
-
-export type ModelTestState = "untested" | "passed" | "failed";
-
-export function modelTestState(model: ApiKeyModelView): ModelTestState {
-  return model.tested === undefined ? "untested" : model.tested.ok ? "passed" : "failed";
 }
 
 /** Group and account labels, only the ones recorded. */

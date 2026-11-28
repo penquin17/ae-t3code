@@ -169,7 +169,7 @@ function ApiKeyProviderBlock({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={`${provider.label} usage and limits`}
+                    aria-label="Per-model limits in AI Studio"
                     render={<a href={href} target="_blank" rel="noreferrer" />}
                   />
                 }
@@ -177,7 +177,7 @@ function ApiKeyProviderBlock({
                 <ExternalLinkIcon aria-hidden />
               </TooltipTrigger>
               <TooltipPopup side="top">
-                <span className="text-foreground">Provider usage and limits</span>
+                <span className="text-foreground">Per-model limits in AI Studio</span>
               </TooltipPopup>
             </Tooltip>
           ) : null}

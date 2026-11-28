@@ -29,10 +29,12 @@ import {
   ApiKeyNotFoundError,
   apiKeyExhaustions,
   apiKeyModelAccess,
+  apiKeyModelUses,
   apiKeyTierEvidence,
   clearApiKeyExhaustion,
   exhaustionsForRequest,
   keysSharingLimit,
+  newestOfFamilies,
   openApiKeys,
   readApiKeyUsage,
   recordApiKeyExhaustion,
@@ -95,6 +97,7 @@ const trySync = <A>(work: () => A) => Effect.try({ try: work, catch: asRpcError 
 const tryPromise = <A>(work: () => Promise<A>) =>
   Effect.tryPromise({ try: work, catch: asRpcError });
 
+const TIER_LABEL = "Free tier";
 const iso = (at: number) => new Date(at).toISOString();
 const usageOf = (totals: ApiKeyUsageTotals | undefined): ApiKeyHarnessUsage | undefined =>
   totals === undefined || totals.requests === 0 ? undefined : { ...totals };
@@ -217,14 +220,31 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
     },
   ): ApiKeyView => {
     const exhaustions = apiKeyExhaustions(context.root, provider, key.id, context.at);
+    const tierEvidence = apiKeyTierEvidence(exhaustions);
+    const uses = apiKeyModelUses({
+      key,
+      exhaustions,
+      candidates: context.inPi,
+      ...(tierEvidence === undefined ? {} : { tierLabel: TIER_LABEL }),
+    });
     const models = key.models.map((model): ApiKeyModelView => {
       const modelUsage = context.usage.byModel.get(usageKey(provider, key.id, model.id));
       const usage = usageOf(modelUsage);
       const limits = modelLimits(model.id, exhaustions);
+      const use = uses.get(model.id);
       return {
         id: model.id,
         ...(model.label === undefined ? {} : { label: model.label }),
         inPi: context.inPi.has(model.id),
+        usable: use?.usable === true,
+        ...(use === undefined
+          ? { usableReason: "Pi cannot run this model." }
+          : use.usable
+            ? {}
+            : {
+                usableReason: use.reason,
+                ...(use.olderThan === undefined ? {} : { olderThan: use.olderThan }),
+              }),
         access: apiKeyModelAccess({
           model: model.id,
           exhaustions,
@@ -246,7 +266,6 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
         ...(usage === undefined ? {} : { usage }),
       };
     });
-    const tierEvidence = apiKeyTierEvidence(exhaustions);
     const limits = exhaustions.flatMap((entry): ApiKeyLimitView[] => {
       if (entry.model !== undefined && !isModelId(entry.model)) return [];
       return [
@@ -277,7 +296,7 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
         : {
             tier: {
               id: tierEvidence.id,
-              label: "Free tier",
+              label: TIER_LABEL,
               quotaId: tierEvidence.quotaId,
               observedAt: tierEvidence.observedAt,
             },
@@ -334,6 +353,89 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
     });
     return outcome;
   });
+
+  /**
+   * Starts the background access check of one key and returns at once; a check already running is left
+   * alone. Only the newest model of each family that Pi can run is tested: an older version is not offered
+   * once the newest answers, so testing it would spend a request for nothing.
+   */
+  const startAccessCheck = Effect.fn("ApiKeysRpc.startAccessCheck")(function* (
+    keys: ApiKeyStore,
+    provider: string,
+    keyId: string,
+  ) {
+    const key = yield* trySync(() => keys.get(provider, keyId));
+    const adapter = yield* trySync(() => adapterFor(provider, key.keyType));
+    const secret = yield* trySync(() => keys.readSecret(provider, keyId));
+    const id = checkKey(provider, keyId);
+    if (accessChecks.get(id)?.state === "running") return;
+    const inPi = yield* tryPromise(() => piModels(provider));
+    const newest = new Set(
+      newestOfFamilies(
+        key.models.map((model) => model.id).filter((model) => inPi.has(model)),
+      ).values(),
+    );
+    const targets = [...newest];
+    const progress = {
+      done: 0,
+      total: targets.length,
+      available: 0,
+      notInTier: 0,
+      limited: 0,
+      failed: 0,
+    };
+    accessChecks.set(id, { state: "running", ...progress });
+    emit();
+    // A full check takes minutes (some models answer slowly), longer than a client waits for
+    // a reply, so it runs in the background and reports progress through the key view.
+    // One model at a time: parallel requests could trip the per-minute limits being measured.
+    const run = Effect.gen(function* () {
+      for (const model of targets) {
+        const outcome = yield* testOne(keys, provider, key, adapter, secret, model, false).pipe(
+          Effect.catch(() =>
+            Effect.sync(() => {
+              const reason = "The check could not be completed.";
+              try {
+                keys.recordCheckError(provider, key.id, model, reason);
+              } catch {
+                // The registry could not be written; the summary still counts it as failed.
+              }
+              return { ok: false as const, reason };
+            }),
+          ),
+        );
+        const counted = outcome.ok
+          ? "available"
+          : "exhausted" in outcome && outcome.exhausted?.notInTier === true
+            ? "notInTier"
+            : "exhausted" in outcome && outcome.exhausted !== undefined
+              ? "limited"
+              : "failed";
+        progress.done += 1;
+        progress[counted] += 1;
+        accessChecks.set(id, { state: "running", ...progress });
+        emit();
+      }
+      yield* Effect.try(() => keys.setAccessCheckedAt(provider, keyId, iso(clock()))).pipe(
+        Effect.ignore,
+      );
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          accessChecks.set(id, { ...progress, state: "done" });
+          emit();
+        }),
+      ),
+    );
+    const fiber = yield* Effect.forkDetach(run);
+    runningChecks.add(fiber);
+    fiber.addObserver(() => runningChecks.delete(fiber));
+  });
+
+  // A key just added or rotated is checked at once, so its models are known without a click. The reply
+  // never waits for it, and a check that cannot start leaves the stored key as it is.
+  const checkInBackground = (keys: ApiKeyStore, provider: string, keyId: string) =>
+    startAccessCheck(keys, provider, keyId).pipe(Effect.ignore);
 
   return {
     /** Waits for every background Check access started so far; for tests and shutdown. */
@@ -405,6 +507,7 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
                   }),
                 );
                 emit();
+                yield* checkInBackground(keys, payload.provider, key.id);
                 return { keyId: key.id };
               }
               case "rename": {
@@ -435,6 +538,7 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
                   });
                 });
                 emit();
+                yield* checkInBackground(keys, payload.provider, payload.id);
                 return {};
               }
               case "select": {
@@ -491,75 +595,7 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
                 };
               }
               case "checkAccess": {
-                const key = yield* trySync(() => keys.get(payload.provider, payload.id));
-                const adapter = yield* trySync(() => adapterFor(payload.provider, key.keyType));
-                const secret = yield* trySync(() => keys.readSecret(payload.provider, payload.id));
-                const id = checkKey(payload.provider, payload.id);
-                if (accessChecks.get(id)?.state === "running") return {};
-                const inPi = yield* tryPromise(() => piModels(payload.provider));
-                const targets = key.models.filter((candidate) => inPi.has(candidate.id));
-                const progress = {
-                  done: 0,
-                  total: targets.length,
-                  available: 0,
-                  notInTier: 0,
-                  limited: 0,
-                  failed: 0,
-                };
-                accessChecks.set(id, { state: "running", ...progress });
-                emit();
-                // A full check takes minutes (some models answer slowly), longer than a client waits for
-                // a reply, so it runs in the background and reports progress through the key view.
-                // One model at a time: parallel requests could trip the per-minute limits being measured.
-                const run = Effect.gen(function* () {
-                  for (const model of targets) {
-                    const outcome = yield* testOne(
-                      keys,
-                      payload.provider,
-                      key,
-                      adapter,
-                      secret,
-                      model.id,
-                      false,
-                    ).pipe(
-                      Effect.catch(() =>
-                        Effect.sync(() => {
-                          const reason = "The check could not be completed.";
-                          try {
-                            keys.recordCheckError(payload.provider, key.id, model.id, reason);
-                          } catch {
-                            // The registry could not be written; the summary still counts it as failed.
-                          }
-                          return { ok: false as const, reason };
-                        }),
-                      ),
-                    );
-                    const counted = outcome.ok
-                      ? "available"
-                      : "exhausted" in outcome && outcome.exhausted?.notInTier === true
-                        ? "notInTier"
-                        : "exhausted" in outcome && outcome.exhausted !== undefined
-                          ? "limited"
-                          : "failed";
-                    progress.done += 1;
-                    progress[counted] += 1;
-                    accessChecks.set(id, { state: "running", ...progress });
-                    emit();
-                  }
-                  yield* Effect.try(() =>
-                    keys.setAccessCheckedAt(payload.provider, payload.id, iso(clock())),
-                  ).pipe(Effect.ignore);
-                }).pipe(
-                  Effect.ensuring(
-                    Effect.sync(() => {
-                      accessChecks.set(id, { ...progress, state: "done" });
-                      emit();
-                    }),
-                  ),
-                );
-                const fiber = yield* Effect.forkDetach(run);
-                runningChecks.add(fiber);
-                fiber.addObserver(() => runningChecks.delete(fiber));
+                yield* startAccessCheck(keys, payload.provider, payload.id);
                 return {};
               }
               case "clearLimit": {

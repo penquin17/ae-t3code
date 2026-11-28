@@ -1,7 +1,6 @@
 import type {
   ApiKeyHarnessUsage,
   ApiKeyLimitView,
-  ApiKeyModelLimit,
   ApiKeyModelView,
   ApiKeyProviderView,
   ApiKeyView,
@@ -10,17 +9,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   addKeyChange,
-  ACCESS_BADGES,
   apiKeysFailureText,
   checkSummary,
   describeKeyChange,
-  groupModels,
   harnessUsageLine,
+  hiddenSummary,
   keyLimitLines,
   limitText,
-  modelLimitSummary,
-  modelLimitText,
-  modelTestState,
+  modelGroups,
+  offeredModelsSignature,
   referenceLines,
   removeKeyWarning,
   tierTooltip,
@@ -61,6 +58,7 @@ const key = (overrides: Partial<ApiKeyView> = {}): ApiKeyView => ({
 const model = (overrides: Partial<ApiKeyModelView> = {}): ApiKeyModelView => ({
   id: "gemini-2.5-pro",
   inPi: true,
+  usable: true,
   access: "listed",
   listedAt: "2026-11-27T10:00:00Z",
   ...overrides,
@@ -141,104 +139,57 @@ describe("limitText", () => {
   });
 });
 
-describe("models", () => {
-  it("lists Pi-known models first and keeps each group's order", () => {
-    const grouped = groupModels([
-      model({ id: "a", inPi: false }),
-      model({ id: "b" }),
-      model({ id: "c", inPi: false }),
-      model({ id: "d" }),
-    ]);
-    expect(grouped.usable.map((item) => item.id)).toEqual(["b", "d"]);
-    expect(grouped.notUsable.map((item) => item.id)).toEqual(["a", "c"]);
+describe("modelGroups", () => {
+  const models = [
+    model({ id: "flash-2", label: "Flash 2", usable: false, olderThan: "flash-3" }),
+    model({ id: "flash-3", label: "Flash 3" }),
+    model({ id: "embed", inPi: false, usable: false }),
+    model({ id: "pro-3", usable: false, usableReason: "Not in Free tier" }),
+    model({ id: "pro-2", usable: false, olderThan: "pro-3" }),
+    model({ id: "lite-3", usable: false, usableReason: "Not checked yet" }),
+    model({ id: "tts", inPi: false, usable: false, olderThan: "tts-2" }),
+    model({ id: "live" }),
+  ];
+
+  it("keeps the provider's order inside usable, not usable and each hidden group", () => {
+    const grouped = modelGroups(models);
+    expect(grouped.usable.map((item) => item.id)).toEqual(["flash-3", "live"]);
+    expect(grouped.notUsable.map((item) => item.id)).toEqual(["pro-3", "lite-3"]);
+    expect(grouped.hidden.notInPi.map((item) => item.id)).toEqual(["embed"]);
   });
 
-  it("runs each group by access, keeping the provider's order within an access", () => {
-    const grouped = groupModels([
-      model({ id: "a", access: "not-in-tier" }),
-      model({ id: "b", access: "limited" }),
-      model({ id: "c" }),
-      model({ id: "d", access: "available" }),
-      model({ id: "e", access: "listed" }),
-      model({ id: "f", access: "available" }),
-      model({ id: "g", inPi: false, access: "available" }),
-      model({ id: "h", inPi: false, access: "not-in-tier" }),
+  it("hides an older version with the label of the newest, or its id when the newest is not listed", () => {
+    const { hidden } = modelGroups(models);
+    expect(hidden.older.map(({ model: older, newest }) => [older.id, newest])).toEqual([
+      ["flash-2", "Flash 3"],
+      ["pro-2", "pro-3"],
+      ["tts", "tts-2"],
     ]);
-    expect(grouped.usable.map((item) => item.id)).toEqual(["d", "f", "c", "e", "b", "a"]);
-    expect(grouped.notUsable.map((item) => item.id)).toEqual(["g", "h"]);
-  });
-
-  it("badges every access", () => {
-    expect(Object.entries(ACCESS_BADGES).map(([access, badge]) => [access, badge.label])).toEqual([
-      ["available", "Available"],
-      ["listed", "Listed"],
-      ["limited", "Limit reached"],
-      ["not-in-tier", "Not in tier"],
-    ]);
-  });
-
-  it("keeps Listed apart from Tested; a failed test is its own state", () => {
-    expect(modelTestState(model())).toBe("untested");
-    expect(modelTestState(model({ tested: { at: "t", ok: true } }))).toBe("passed");
-    expect(modelTestState(model({ tested: { at: "t", ok: false, reason: "quota" } }))).toBe(
-      "failed",
-    );
   });
 });
 
-describe("modelLimitText", () => {
-  const modelLimit = (overrides: Partial<ApiKeyModelLimit> = {}): ApiKeyModelLimit => ({
-    observedAt: "2026-11-27T10:00:00Z",
-    ...overrides,
-  });
+describe("hiddenSummary", () => {
+  const hidden = (olderCount: number, notInPiCount: number) => {
+    const ids = (count: number, prefix: string) =>
+      Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
+    return {
+      older: ids(olderCount, "old").map((id) => ({ model: model({ id }), newest: "New" })),
+      notInPi: ids(notInPiCount, "x").map((id) => model({ id, label: id.toUpperCase() })),
+    };
+  };
 
-  it("says what the tier allows, and when a used-up allowance resets", () => {
-    expect(
-      modelLimitText(modelLimit({ allowance: 0, unit: "requests", window: "day" }), untilTime),
-    ).toBe("0 requests/day");
-    expect(
-      modelLimitText(
-        modelLimit({
-          allowance: 250,
-          unit: "requests",
-          window: "day",
-          until: "2026-11-28T08:30:00Z",
-        }),
-        untilTime,
-      ),
-    ).toBe("250 requests/day · resets at 08:30");
-  });
-
-  it("leaves out what Google did not give", () => {
-    expect(modelLimitText(modelLimit({ unit: "input-tokens", window: "minute" }), untilTime)).toBe(
-      "input tokens/minute",
+  it("counts each part, leaves out a zero part, and is absent when nothing is hidden", () => {
+    expect(hiddenSummary(hidden(2, 1))?.line).toBe(
+      "2 older versions and 1 model Pi can't run aren't offered",
     );
-    expect(
-      modelLimitText(modelLimit({ allowance: 1_000_000, unit: "input-tokens" }), untilTime),
-    ).toBe("1M input tokens");
-    expect(modelLimitText(modelLimit(), untilTime)).toBe("limit");
-    expect(modelLimitText(modelLimit({ until: "soon" }), () => "")).toBe("limit · resets soon");
+    expect(hiddenSummary(hidden(3, 0))?.line).toBe("3 older versions aren't offered");
+    expect(hiddenSummary(hidden(0, 2))?.line).toBe("2 models Pi can't run aren't offered");
+    expect(hiddenSummary(hidden(1, 0))?.line).toBe("1 older version isn't offered");
+    expect(hiddenSummary(hidden(0, 0))).toBeNull();
   });
 
-  it("puts requests per day on the row and the rest of an excluded model's limits in the tooltip", () => {
-    // The four limits Google reported for gemini-4-argon on a free-tier key, in its own order (2026-11-27).
-    const argon = model({
-      access: "not-in-tier",
-      limits: [
-        modelLimit({ allowance: 0, unit: "input-tokens", window: "day" }),
-        modelLimit({ allowance: 0, unit: "input-tokens", window: "minute" }),
-        modelLimit({ allowance: 0, unit: "requests", window: "minute" }),
-        modelLimit({ allowance: 0, unit: "requests", window: "day" }),
-      ],
-    });
-    const summary = modelLimitSummary(argon, [], untilTime)!;
-    expect(summary.line).toBe("0 requests/day");
-    expect(summary.details).toEqual([
-      "0 requests/minute",
-      "0 input tokens/day",
-      "0 input tokens/minute",
-    ]);
-    expect(modelLimitSummary(model(), [], untilTime)).toBeNull();
+  it("lists older versions as `label → newest label`, then the models Pi can't run", () => {
+    expect(hiddenSummary(hidden(1, 1))?.details).toEqual(["old-0 → New", "X-0"]);
   });
 });
 
@@ -402,5 +353,33 @@ describe("removeKeyWarning", () => {
       "No key will be active for Google until you choose one.",
     );
     expect(removeKeyWarning(provider, other)).toBeNull();
+  });
+});
+
+describe("offeredModelsSignature", () => {
+  it("changes only when the active key or its usable models change", () => {
+    const read = (activeId: string | null, usable: readonly string[]) => ({
+      addable: [],
+      providers: [
+        {
+          id: "google",
+          label: "Google",
+          activeId,
+          keys: [
+            key({
+              models: ["gemini-3.8-flash", "gemini-3.6-flash"].map((id) =>
+                model({ id, usable: usable.includes(id) }),
+              ),
+            }),
+          ],
+        },
+      ],
+    });
+    const before = offeredModelsSignature(read(ID, []));
+    expect(offeredModelsSignature(read(ID, []))).toBe(before);
+    expect(offeredModelsSignature(read(ID, ["gemini-3.8-flash"]))).not.toBe(before);
+    expect(offeredModelsSignature(read(null, ["gemini-3.8-flash"]))).not.toBe(
+      offeredModelsSignature(read(ID, ["gemini-3.8-flash"])),
+    );
   });
 });

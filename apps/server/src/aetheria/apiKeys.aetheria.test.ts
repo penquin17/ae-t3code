@@ -9,7 +9,9 @@ import {
   appendApiKeyUsage,
   blockingApiKeyExhaustion,
   apiKeyModelAccess,
+  apiKeyModelUses,
   apiKeyTierEvidence,
+  newestOfFamilies,
   classifyGoogleError,
   clearApiKeyExhaustion,
   openApiKeys,
@@ -328,4 +330,110 @@ it("an allowance of 0 means not in the tier and never expires; one above 0 is a 
     apiKeyModelAccess({ model: "gemini-2.5-pro", exhaustions: [], usedRequests: 0 }),
     "listed",
   );
+});
+
+// The Pi-usable models Google listed for a free-tier AI Studio key (2026-11-28).
+const LIVE_IDS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-pro",
+  "gemma-4-26b-a4b-it",
+  "gemma-4-31b-it",
+  "gemini-flash-latest",
+  "gemini-flash-lite-latest",
+  "gemini-2.5-flash-lite",
+  "gemini-3-flash-preview",
+  "gemini-3.1-pro-preview",
+  "gemini-3.1-pro-preview-customtools",
+  "gemini-3.1-flash-lite-preview",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-3.7-flash",
+  "gemini-3.8-flash",
+  "gemini-2.5-computer-use-preview-10-2025",
+  "deep-research-preview-04-2026",
+];
+
+it("offers the newest model of each family; aliases belong to none", () => {
+  const newest = newestOfFamilies(LIVE_IDS);
+  assert.equal(newest.get("gemini-3.6-flash"), "gemini-3.8-flash");
+  assert.equal(newest.get("gemini-3-flash-preview"), "gemini-3.8-flash");
+  // A release beats the preview of the same version; these match the -latest aliases as served live.
+  assert.equal(newest.get("gemini-3.1-flash-lite"), "gemini-3.5-flash-lite");
+  assert.equal(newest.get("gemini-2.5-pro"), "gemini-3.1-pro-preview");
+  assert.equal(newest.get("gemma-4-31b-it"), "gemma-4-31b-it");
+  assert.equal(
+    newest.get("gemini-2.5-computer-use-preview-10-2025"),
+    "gemini-2.5-computer-use-preview-10-2025",
+  );
+  assert.isUndefined(newest.get("gemini-flash-latest"));
+  assert.deepEqual([...new Set(newest.values())].sort(), [
+    "deep-research-preview-04-2026",
+    "gemini-2.5-computer-use-preview-10-2025",
+    "gemini-3.1-pro-preview",
+    "gemini-3.1-pro-preview-customtools",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it",
+  ]);
+});
+
+it("a family's newest is usable only once it answered; older versions and failures are not", () => {
+  const at = (minute: number) => `2026-11-28T10:${String(minute).padStart(2, "0")}:00.000Z`;
+  const model = (id: string, extra: object = {}) => ({ id, listedAt: at(0), ...extra });
+  const key = {
+    id: "k",
+    label: "Key",
+    keyType: "ai-studio",
+    createdAt: at(0),
+    models: [
+      model("gemini-3.6-flash", { tested: { at: at(1), ok: true } }),
+      model("gemini-3.8-flash", { tested: { at: at(1), ok: true } }),
+      model("gemini-3.5-flash-lite", {
+        tested: { at: at(1), ok: true },
+        checkError: { at: at(2), reason: "This model is currently experiencing high demand." },
+      }),
+      model("gemini-3.1-pro-preview"),
+      model("gemma-4-31b-it"),
+      model("gemini-flash-latest"),
+      model("gemini-9-unknown"),
+    ],
+  };
+  const uses = apiKeyModelUses({
+    key,
+    exhaustions: [
+      {
+        provider: "google",
+        keyId: "k",
+        scope: "model",
+        model: "gemini-3.1-pro-preview",
+        notInTier: true,
+        reason: "r",
+        observedAt: at(3),
+      },
+    ],
+    candidates: new Set(
+      key.models.map((entry) => entry.id).filter((id) => id !== "gemini-9-unknown"),
+    ),
+    tierLabel: "Free tier",
+  });
+  assert.deepEqual(uses.get("gemini-3.8-flash"), { usable: true });
+  assert.deepEqual(uses.get("gemini-3.6-flash"), {
+    usable: false,
+    reason: "Older than gemini-3.8-flash.",
+    olderThan: "gemini-3.8-flash",
+  });
+  assert.deepEqual(uses.get("gemini-3.5-flash-lite"), {
+    usable: false,
+    reason: "This model is currently experiencing high demand.",
+  });
+  assert.deepEqual(uses.get("gemini-3.1-pro-preview"), {
+    usable: false,
+    reason: "Not in Free tier.",
+  });
+  assert.deepEqual(uses.get("gemma-4-31b-it"), { usable: false, reason: "Not checked yet." });
+  assert.isFalse(uses.get("gemini-flash-latest")!.usable);
+  assert.isUndefined(uses.get("gemini-9-unknown"));
 });

@@ -130,9 +130,11 @@ const withRpc = (
         stateRoot: root,
         now: () => NOW,
         adapters: [makeGoogleApiKeyAdapter({ fetch: fetchImpl, now: () => NOW })],
-        knownModels: () => script.known ?? ["gemini-2.5-flash"],
+        // None by default, so the check that add and rotate start tests nothing unless a test names models.
+        knownModels: () => script.known ?? [],
       });
-      yield* run({ root, calls, rpc });
+      // Adding or rotating a key starts a background check; let it end before its folder goes.
+      yield* run({ root, calls, rpc }).pipe(Effect.ensuring(rpc.awaitAccessChecks()));
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
@@ -227,7 +229,7 @@ it.effect(
 it("offers the Google AI Studio key type and a usage link", () => {
   const adapter = makeGoogleApiKeyAdapter();
   assert.deepEqual(adapter.keyTypes, [{ id: "ai-studio", label: "AI Studio" }]);
-  assert.equal(adapter.usageLink, "https://aistudio.google.com/usage");
+  assert.equal(adapter.usageLink, "https://aistudio.google.com/rate-limit");
 });
 
 it("registers the three API-key methods behind providers:manage", () => {
@@ -302,7 +304,11 @@ it.effect(
   "adds a checked key, lists its models, makes the first key active, and never puts the secret in a response",
   () =>
     withRpc(
-      { list: [modelsPage(["gemini-2.5-flash", "gemini-2.5-pro"])], test: [json({})] },
+      {
+        list: [modelsPage(["gemini-2.5-flash", "gemini-2.5-pro"])],
+        known: ["gemini-2.5-flash"],
+        test: [json({})],
+      },
       ({ root, rpc }) =>
         Effect.gen(function* () {
           const keyId = yield* add(rpc, "Work", SECRET, "project-1");
@@ -333,7 +339,7 @@ it.effect(
           assert.equal(work.type, "api_key");
           assert.equal(work.keyTypeLabel, "AI Studio");
           assert.deepEqual(work.group, { id: "project-1", type: "project" });
-          assert.equal(work.usageLink, "https://aistudio.google.com/usage");
+          assert.equal(work.usageLink, "https://aistudio.google.com/rate-limit");
           assert.deepEqual(
             work.models.map((model) => [model.id, model.inPi]),
             [
@@ -580,17 +586,30 @@ it.effect(
 );
 
 it.effect(
-  "checkAccess tests each Pi model in turn, reports access and tier from Google's own errors, and a re-check lifts a stale limit",
+  "checkAccess tests the newest Pi model of each family in turn, reports access and tier from Google's own errors, and a re-check lifts a stale limit",
   () =>
     withRpc(
       {
-        list: [modelsPage(["gemini-2.5-flash", "gemini-4-argon", "gemini-2.5-pro", "gemini-9"])],
-        known: ["gemini-2.5-flash", "gemini-4-argon", "gemini-2.5-pro"],
+        list: [
+          modelsPage([
+            "gemini-3.6-flash",
+            "gemini-3.8-flash",
+            "gemini-4-argon",
+            "gemini-2.5-pro",
+            "gemini-9",
+          ]),
+        ],
+        known: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-2.5-pro"],
         test: [
+          // The check that adding the key starts: all three newest answer.
           json({ candidates: [] }),
+          json({ candidates: [] }),
+          json({ candidates: [] }),
+          // The first explicit check: argon is not in the tier, pro is overloaded.
           json({ candidates: [] }),
           json(freeTierBody(0, "gemini-4-argon"), 429),
           json({ error: { message: "Model is overloaded." } }, 503),
+          // The second: everything answers.
           json({ candidates: [] }),
         ],
       },
@@ -607,13 +626,8 @@ it.effect(
             .pipe(Effect.flip);
           assert.equal(missing.code, "API_KEYS_NOT_FOUND");
 
-          // A prior passing test of pro: the 503 below is no confirmed limit, so it must stay `available`.
-          yield* rpc.change(scoped, {
-            action: "testModel",
-            provider: "google",
-            id: keyId,
-            model: "gemini-2.5-pro",
-          });
+          // The check adding the key started passed pro: the 503 below is no confirmed limit, so it stays `available`.
+          yield* rpc.awaitAccessChecks();
           const before = calls.length;
           // The check runs in the background: the reply comes at once, before any model is tested.
           const first = yield* rpc.change(scoped, {
@@ -639,7 +653,7 @@ it.effect(
           assert.deepEqual(
             tested.map((call) => call.url.split("/models/")[1]),
             [
-              "gemini-2.5-flash:generateContent",
+              "gemini-3.8-flash:generateContent",
               "gemini-4-argon:generateContent",
               "gemini-2.5-pro:generateContent",
             ],
@@ -649,23 +663,24 @@ it.effect(
           assert.deepEqual(
             key.models.map((model) => [model.id, model.access]),
             [
-              ["gemini-2.5-flash", "available"],
+              ["gemini-3.6-flash", "listed"],
+              ["gemini-3.8-flash", "available"],
               ["gemini-4-argon", "not-in-tier"],
               ["gemini-2.5-pro", "available"],
               ["gemini-9", "listed"],
             ],
           );
-          assert.equal(key.models[2]!.tested?.ok, true);
+          assert.equal(key.models[3]!.tested?.ok, true);
           // The overload is kept apart from the test result, so the panel can say why the check failed.
-          assert.equal(key.models[2]!.checkError?.reason, "Model is overloaded.");
-          assert.isUndefined(key.models[0]!.checkError);
+          assert.equal(key.models[3]!.checkError?.reason, "Model is overloaded.");
+          assert.isUndefined(key.models[1]!.checkError);
           assert.equal(key.tier?.id, "free");
           assert.equal(key.tier?.label, "Free tier");
           assert.equal(key.tier?.quotaId, "GenerateRequestsPerDayPerProjectPerModel-FreeTier");
-          const argon = key.models[1]!;
+          const argon = key.models[2]!;
           assert.equal(argon.limits?.[0]?.allowance, 0);
           assert.isFalse(argon.limits!.some((limit) => "until" in limit));
-          assert.isUndefined(key.models[0]!.limits);
+          assert.isUndefined(key.models[1]!.limits);
           assert.isTrue(key.limits[0]!.notInTier);
           assert.isFalse("until" in key.limits[0]!);
           assert.equal(key.accessCheckedAt, new Date(NOW).toISOString());
@@ -676,13 +691,103 @@ it.effect(
           key = (yield* read(rpc)).providers[0]!.keys[0]!;
           assert.deepEqual(
             key.models.map((model) => model.access),
-            ["available", "available", "available", "listed"],
+            ["listed", "available", "available", "available", "listed"],
           );
           assert.deepEqual(key.limits, []);
           assert.isUndefined(key.tier);
-          assert.isUndefined(key.models[1]!.limits);
+          assert.isUndefined(key.models[2]!.limits);
           // A settled re-check clears the earlier check error.
-          assert.isUndefined(key.models[2]!.checkError);
+          assert.isUndefined(key.models[3]!.checkError);
+        }),
+    ),
+);
+
+it.effect(
+  "adding a key checks only the newest model of each family in the background, and the key shows which are usable",
+  () =>
+    withRpc(
+      {
+        list: [
+          modelsPage([
+            "gemini-3.6-flash",
+            "gemini-3.8-flash",
+            "gemini-4-argon",
+            "gemini-2.5-pro",
+            "gemini-9",
+          ]),
+        ],
+        known: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-2.5-pro"],
+        test: [
+          json({ candidates: [] }),
+          json(freeTierBody(0, "gemini-4-argon"), 429),
+          json({ candidates: [] }),
+        ],
+      },
+      ({ calls, rpc }) =>
+        Effect.gen(function* () {
+          yield* add(rpc, "Work");
+          // No checkAccess call: adding the key started the check.
+          yield* rpc.awaitAccessChecks();
+          assert.deepEqual(
+            calls
+              .filter((call) => call.url.includes(":generateContent"))
+              .map((call) => call.url.split("/models/")[1]),
+            [
+              "gemini-3.8-flash:generateContent",
+              "gemini-4-argon:generateContent",
+              "gemini-2.5-pro:generateContent",
+            ],
+          );
+          const key = (yield* read(rpc)).providers[0]!.keys[0]!;
+          assert.equal(key.accessCheck?.state, "done");
+          assert.deepEqual(
+            key.models.map((model) => [
+              model.id,
+              model.usable,
+              model.usableReason,
+              model.olderThan,
+            ]),
+            [
+              ["gemini-3.6-flash", false, "Older than GEMINI-3.8-FLASH.", "gemini-3.8-flash"],
+              ["gemini-3.8-flash", true, undefined, undefined],
+              ["gemini-4-argon", false, "Not in Free tier.", undefined],
+              ["gemini-2.5-pro", true, undefined, undefined],
+              ["gemini-9", false, "Pi cannot run this model.", undefined],
+            ],
+          );
+        }),
+    ),
+);
+
+it.effect(
+  "rotating a key starts the check again, and an overloaded newest model is not usable",
+  () =>
+    withRpc(
+      {
+        list: [modelsPage(["gemini-3.8-flash"])],
+        known: ["gemini-3.8-flash"],
+        test: [json({ candidates: [] }), json({ error: { message: "Model is overloaded." } }, 503)],
+      },
+      ({ calls, rpc }) =>
+        Effect.gen(function* () {
+          const scoped = yield* actor();
+          const keyId = yield* add(rpc, "Work");
+          yield* rpc.awaitAccessChecks();
+          assert.isTrue((yield* read(rpc)).providers[0]!.keys[0]!.models[0]!.usable);
+
+          yield* rpc.change(scoped, {
+            action: "rotate",
+            provider: "google",
+            id: keyId,
+            secret: OTHER_SECRET,
+          });
+          yield* rpc.awaitAccessChecks();
+          const tests = calls.filter((call) => call.url.includes(":generateContent"));
+          assert.equal(tests.length, 2);
+          assert.equal(tests[1]!.headers["x-goog-api-key"], OTHER_SECRET);
+          const model = (yield* read(rpc)).providers[0]!.keys[0]!.models[0]!;
+          assert.isFalse(model.usable);
+          assert.equal(model.usableReason, "Model is overloaded.");
         }),
     ),
 );

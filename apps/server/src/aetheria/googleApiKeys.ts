@@ -87,7 +87,7 @@ export const makeGoogleApiKeyAdapter = (
     provider: "google",
     label: "Google",
     keyTypes: [{ id: "ai-studio", label: "AI Studio" }],
-    usageLink: "https://aistudio.google.com/usage",
+    usageLink: "https://aistudio.google.com/rate-limit",
 
     async listModels(secret) {
       const models: ApiKeyModelListing[] = [];
