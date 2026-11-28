@@ -31,8 +31,7 @@ import { ApiKeysDialog } from "./ApiKeysDialog";
 import {
   activeKey,
   harnessUsageLine,
-  limitDetails,
-  limitText,
+  keyLimitLines,
   referenceLines,
   tierTooltip,
   usageHref,
@@ -306,16 +305,16 @@ function ApiKeyRow({
           <span className="block">Estimated · this harness only</span>
         </p>
       ) : null}
-      {apiKey.limits.map((limit) => (
-        <Tooltip key={`${limit.scope}:${limit.model ?? ""}:${limit.observedAt}`}>
+      {keyLimitLines(apiKey, formatUntil).map((line) => (
+        <Tooltip key={line.id}>
           <TooltipTrigger
             render={<p tabIndex={0} className="cursor-default text-warning-foreground" />}
           >
-            {limitText(limit, formatUntil, apiKey.tier?.label)}
+            {line.text}
           </TooltipTrigger>
           <TooltipPopup side="left" sideOffset={16}>
-            <div className="flex flex-col gap-0.5">
-              {limitDetails(limit).map((detail) => (
+            <div className="flex max-w-80 flex-col gap-0.5">
+              {line.details.map((detail) => (
                 <span key={detail} className="text-foreground">
                   {detail}
                 </span>

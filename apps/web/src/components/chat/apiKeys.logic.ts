@@ -123,6 +123,41 @@ export function modelLimitText(
   return until ? `${allowance} · resets ${until}` : allowance;
 }
 
+/**
+ * The key row's limit lines: every not-in-tier model folds into one line (`10 models not in Free tier`)
+ * with the models in its tooltip; a used-up limit keeps a line of its own, since it resets.
+ */
+export function keyLimitLines(
+  key: ApiKeyView,
+  formatUntil: (iso: string) => string,
+): readonly { readonly id: string; readonly text: string; readonly details: readonly string[] }[] {
+  const excluded = [
+    ...new Set(
+      key.limits.filter((limit) => limit.notInTier).map((limit) => limit.model ?? "every model"),
+    ),
+  ];
+  const tier = key.tier?.label ?? "this tier";
+  const lines = key.limits
+    .filter((limit) => !limit.notInTier)
+    .map((limit) => ({
+      id: `${limit.scope}:${limit.model ?? ""}:${limit.observedAt}`,
+      text: limitText(limit, formatUntil, key.tier?.label),
+      details: limitDetails(limit),
+    }));
+  if (excluded.length === 0) return lines;
+  return [
+    {
+      id: "not-in-tier",
+      text:
+        excluded.length === 1
+          ? `Not in ${tier}: ${excluded[0]}`
+          : `${excluded.length} models not in ${tier}`,
+      details: excluded,
+    },
+    ...lines,
+  ];
+}
+
 const LIMIT_RANK = (limit: ApiKeyModelLimit) =>
   (limit.unit === "requests" ? 0 : limit.unit === undefined ? 2 : 1) * 3 +
   (limit.window === "day" ? 0 : limit.window === "minute" ? 1 : 2);

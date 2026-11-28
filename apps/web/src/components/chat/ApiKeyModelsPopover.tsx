@@ -216,10 +216,10 @@ function ModelRow({
         </Button>
       </div>
       {model.tested?.ok === false && model.tested.reason && limitSummary === null ? (
-        <p className="text-muted-foreground">{model.tested.reason}</p>
+        <ReasonLine text={model.tested.reason} />
       ) : null}
       {model.checkError && limitSummary === null ? (
-        <p className="text-muted-foreground">Check failed: {model.checkError.reason}</p>
+        <ReasonLine text={`Check failed: ${model.checkError.reason}`} />
       ) : null}
       {usage ? (
         <p className="text-muted-foreground">
@@ -265,5 +265,21 @@ function ModelRow({
         </div>
       ) : null}
     </li>
+  );
+}
+
+/** Google's reasons run to several sentences; one line on the row, the whole text on hover or focus. */
+function ReasonLine({ text }: { readonly text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<p tabIndex={0} className="cursor-default truncate text-muted-foreground" />}
+      >
+        {text}
+      </TooltipTrigger>
+      <TooltipPopup side="left" sideOffset={16}>
+        <span className="block max-w-80 text-foreground">{text}</span>
+      </TooltipPopup>
+    </Tooltip>
   );
 }

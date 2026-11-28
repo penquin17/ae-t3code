@@ -146,8 +146,16 @@ export const makeGoogleApiKeyAdapter = (
         });
         status = response.status;
         text = await response.text();
-      } catch {
-        return { ok: false, reason: "Google could not be reached.", status: 0, body: "" };
+      } catch (error) {
+        const timedOut = error instanceof Error && error.name === "TimeoutError";
+        return {
+          ok: false,
+          reason: timedOut
+            ? `Google did not answer within ${TEST_TIMEOUT_MS / 1000} seconds.`
+            : "Google could not be reached.",
+          status: 0,
+          body: "",
+        };
       }
       if (status >= 200 && status < 300) return { ok: true };
       const { reason, exhausted } = classifyGoogleError(status, text, now());

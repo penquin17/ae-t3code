@@ -16,6 +16,7 @@ import {
   describeKeyChange,
   groupModels,
   harnessUsageLine,
+  keyLimitLines,
   limitText,
   modelLimitSummary,
   modelLimitText,
@@ -86,6 +87,33 @@ describe("harnessUsageLine", () => {
         usage({ inputTokens: 2_000_000, outputTokens: 100_000, cacheReadTokens: 400_000 }),
       ),
     ).toBe("12 req · 2.5M tokens");
+  });
+});
+
+describe("keyLimitLines", () => {
+  it("folds every model outside the tier into one line and keeps a used-up limit on its own", () => {
+    const notInTier = (model: string) =>
+      limit({ scope: "model", model, notInTier: true, observedAt: model });
+    const lines = keyLimitLines(
+      key({
+        tier: { id: "free", label: "Free tier", observedAt: "t" },
+        limits: [
+          notInTier("gemini-4-argon"),
+          notInTier("gemini-pro-latest"),
+          notInTier("gemini-4-argon"),
+          limit({ scope: "model", model: "gemini-2.5-flash", until: "2026-11-28T08:30:00Z" }),
+        ],
+      }),
+      untilTime,
+    );
+    expect(lines.map((line) => line.text)).toEqual([
+      "2 models not in Free tier",
+      "Limit reached: gemini-2.5-flash · until at 08:30",
+    ]);
+    expect(lines[0]!.details).toEqual(["gemini-4-argon", "gemini-pro-latest"]);
+    expect(keyLimitLines(key({ limits: [notInTier("gemini-4-argon")] }), untilTime)[0]!.text).toBe(
+      "Not in this tier: gemini-4-argon",
+    );
   });
 });
 

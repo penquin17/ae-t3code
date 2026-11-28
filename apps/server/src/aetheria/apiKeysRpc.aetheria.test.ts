@@ -211,6 +211,16 @@ it.effect(
           assert.notInclude(listed.reason, SECRET);
         }
       }
+
+      // Live, 2026-11-28: slow models ran past the test's wait; say so rather than "could not be reached".
+      const slow = (async () => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      }) as unknown as typeof fetch;
+      const timedOut = yield* Effect.promise(() =>
+        makeGoogleApiKeyAdapter({ fetch: slow }).testModel(SECRET, "ai-studio", "gemini-3.6-flash"),
+      );
+      assert.isFalse(timedOut.ok);
+      if (!timedOut.ok) assert.equal(timedOut.reason, "Google did not answer within 30 seconds.");
     }),
 );
 
