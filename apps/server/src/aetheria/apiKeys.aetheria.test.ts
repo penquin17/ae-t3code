@@ -367,7 +367,9 @@ it("offers the newest model of each family; aliases belong to none", () => {
     newest.get("gemini-2.5-computer-use-preview-10-2025"),
     "gemini-2.5-computer-use-preview-10-2025",
   );
-  assert.isUndefined(newest.get("gemini-flash-latest"));
+  // An alias stands for the newest of the family it names, as Google served them live (2026-11-28).
+  assert.equal(newest.get("gemini-flash-latest"), "gemini-3.8-flash");
+  assert.equal(newest.get("gemini-flash-lite-latest"), "gemini-3.5-flash-lite");
   assert.deepEqual([...new Set(newest.values())].sort(), [
     "deep-research-preview-04-2026",
     "gemini-2.5-computer-use-preview-10-2025",
@@ -434,6 +436,10 @@ it("a family's newest is usable only once it answered; older versions and failur
     reason: "Not in Free tier.",
   });
   assert.deepEqual(uses.get("gemma-4-31b-it"), { usable: false, reason: "Not checked yet." });
-  assert.isFalse(uses.get("gemini-flash-latest")!.usable);
+  assert.deepEqual(uses.get("gemini-flash-latest"), {
+    usable: false,
+    reason: "An alias for gemini-3.8-flash.",
+    olderThan: "gemini-3.8-flash",
+  });
   assert.isUndefined(uses.get("gemini-9-unknown"));
 });

@@ -635,7 +635,10 @@ const newerThan = (
   return !left.preview && right.preview;
 };
 
-/** The newest model of each family among `modelIds`, keyed by model id; aliases belong to none. */
+/**
+ * The newest model of each family among `modelIds`, keyed by model id. A `-latest` alias maps to the newest
+ * model of the family it names (`gemini-flash-latest` → the newest `gemini-flash`), when one is listed.
+ */
 export function newestOfFamilies(modelIds: readonly string[]): ReadonlyMap<string, string> {
   const newest = new Map<
     string,
@@ -652,6 +655,10 @@ export function newestOfFamilies(modelIds: readonly string[]): ReadonlyMap<strin
   for (const id of modelIds) {
     const parsed = modelFamily(id);
     if (parsed !== undefined) byModel.set(id, newest.get(parsed.family)!.id);
+    else {
+      const named = newest.get(id.slice(0, -"-latest".length));
+      if (named !== undefined) byModel.set(id, named.id);
+    }
   }
   return byModel;
 }
@@ -682,14 +689,16 @@ export function apiKeyModelUses(input: {
     if (top === undefined) {
       uses.set(model.id, {
         usable: false,
-        reason: "An alias; its family's newest model is offered instead.",
+        reason: "An alias for a family this key lists no model of.",
       });
       continue;
     }
     if (top !== model.id) {
       uses.set(model.id, {
         usable: false,
-        reason: `Older than ${labels.get(top)}.`,
+        reason: model.id.endsWith("-latest")
+          ? `An alias for ${labels.get(top)}.`
+          : `Older than ${labels.get(top)}.`,
         olderThan: top,
       });
       continue;
