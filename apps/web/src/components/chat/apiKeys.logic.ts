@@ -123,6 +123,34 @@ export function modelLimitText(
   return until ? `${allowance} · resets ${until}` : allowance;
 }
 
+const LIMIT_RANK = (limit: ApiKeyModelLimit) =>
+  (limit.unit === "requests" ? 0 : limit.unit === undefined ? 2 : 1) * 3 +
+  (limit.window === "day" ? 0 : limit.window === "minute" ? 1 : 2);
+
+/**
+ * One line for a limited or excluded model: its main limit (requests per day first) on the row, the rest
+ * and Google's own text in a tooltip, so a list of excluded models stays one line each.
+ */
+export function modelLimitSummary(
+  model: ApiKeyModelView,
+  keyLimits: readonly ApiKeyLimitView[],
+  formatUntil: (iso: string) => string,
+): { readonly line: string; readonly details: readonly string[] } | null {
+  const limits = [...(model.limits ?? [])].sort((a, b) => LIMIT_RANK(a) - LIMIT_RANK(b));
+  if (limits.length === 0 && keyLimits.length === 0) return null;
+  const main = limits[0];
+  const line = main
+    ? modelLimitText(main, formatUntil)
+    : keyLimits[0]!.until
+      ? `until ${formatUntil(keyLimits[0]!.until) || keyLimits[0]!.until}`
+      : "Limit reached";
+  const details = [
+    ...limits.slice(1).map((limit) => modelLimitText(limit, formatUntil)),
+    ...keyLimits.flatMap((limit) => limitDetails(limit)),
+  ];
+  return { line, details: [...new Set(details)] };
+}
+
 /**
  * Check access progress or outcome, such as `Checking 4 of 22 · 2 available` or
  * `3 available · 41 not in tier · 1 failed`; zero parts are left out.

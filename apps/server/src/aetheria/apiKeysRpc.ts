@@ -242,6 +242,7 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
                 ...(model.tested.reason === undefined ? {} : { reason: model.tested.reason }),
               },
             }),
+        ...(model.checkError === undefined ? {} : { checkError: model.checkError }),
         ...(usage === undefined ? {} : { usage }),
       };
     });
@@ -327,6 +328,8 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
           model,
           outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason.slice(0, 500) },
         );
+      } else {
+        keys.recordCheckError(provider, key.id, model, outcome.reason);
       }
     });
     return outcome;
@@ -519,7 +522,17 @@ export const makeApiKeysRpc = (options: ApiKeysRpcOptions) => {
                       model.id,
                       false,
                     ).pipe(
-                      Effect.orElseSucceed(() => ({ ok: false as const, reason: "Check failed" })),
+                      Effect.catch(() =>
+                        Effect.sync(() => {
+                          const reason = "The check could not be completed.";
+                          try {
+                            keys.recordCheckError(payload.provider, key.id, model.id, reason);
+                          } catch {
+                            // The registry could not be written; the summary still counts it as failed.
+                          }
+                          return { ok: false as const, reason };
+                        }),
+                      ),
                     );
                     const counted = outcome.ok
                       ? "available"

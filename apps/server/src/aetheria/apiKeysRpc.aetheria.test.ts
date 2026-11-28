@@ -646,6 +646,9 @@ it.effect(
             ],
           );
           assert.equal(key.models[2]!.tested?.ok, true);
+          // The overload is kept apart from the test result, so the panel can say why the check failed.
+          assert.equal(key.models[2]!.checkError?.reason, "Model is overloaded.");
+          assert.isUndefined(key.models[0]!.checkError);
           assert.equal(key.tier?.id, "free");
           assert.equal(key.tier?.label, "Free tier");
           assert.equal(key.tier?.quotaId, "GenerateRequestsPerDayPerProjectPerModel-FreeTier");
@@ -668,6 +671,8 @@ it.effect(
           assert.deepEqual(key.limits, []);
           assert.isUndefined(key.tier);
           assert.isUndefined(key.models[1]!.limits);
+          // A settled re-check clears the earlier check error.
+          assert.isUndefined(key.models[2]!.checkError);
         }),
     ),
 );

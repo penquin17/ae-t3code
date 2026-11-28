@@ -29,6 +29,8 @@ export interface StoredModel {
   readonly label?: string;
   readonly listedAt: string;
   readonly tested?: { readonly at: string; readonly ok: boolean; readonly reason?: string };
+  /** Why the last Check access could not settle this model; it leaves `tested` and access unchanged. */
+  readonly checkError?: { readonly at: string; readonly reason: string };
 }
 export interface StoredKey {
   readonly id: string;
@@ -278,14 +280,18 @@ export function openApiKeys(stateRoot: string) {
       return updateKey(provider, id, (key) => {
         if ("error" in result) return { ...key, modelsCheckedAt: at, modelsError: result.error };
         const { modelsError: _dropped, ...rest } = key;
-        // A model listed again keeps its test result.
-        const tested = new Map(key.models.map((model) => [model.id, model.tested]));
+        // A model listed again keeps its test result and its last check error.
+        const previous = new Map(key.models.map((model) => [model.id, model]));
         return {
           ...rest,
           modelsCheckedAt: at,
           models: result.models.map((model) => {
-            const previous = tested.get(model.id);
-            return previous === undefined ? model : { ...model, tested: previous };
+            const old = previous.get(model.id);
+            return {
+              ...model,
+              ...(old?.tested === undefined ? {} : { tested: old.tested }),
+              ...(old?.checkError === undefined ? {} : { checkError: old.checkError }),
+            };
           }),
         };
       });
@@ -298,16 +304,27 @@ export function openApiKeys(stateRoot: string) {
     ) {
       return updateKey(provider, id, (key) => ({
         ...key,
+        models: key.models.map((candidate) => {
+          if (candidate.id !== model) return candidate;
+          const { checkError: _settled, ...rest } = candidate;
+          return {
+            ...rest,
+            tested: {
+              at: now(),
+              ok: outcome.ok,
+              ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+            },
+          };
+        }),
+      }));
+    },
+    /** A Check access failure that is no confirmed limit: kept apart from the model's test result. */
+    recordCheckError(provider: string, id: string, model: string, reason: string) {
+      return updateKey(provider, id, (key) => ({
+        ...key,
         models: key.models.map((candidate) =>
           candidate.id === model
-            ? {
-                ...candidate,
-                tested: {
-                  at: now(),
-                  ok: outcome.ok,
-                  ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
-                },
-              }
+            ? { ...candidate, checkError: { at: now(), reason: reason.slice(0, 500) } }
             : candidate,
         ),
       }));

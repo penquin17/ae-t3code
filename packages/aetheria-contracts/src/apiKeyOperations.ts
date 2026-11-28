@@ -104,6 +104,8 @@ export const ApiKeyModelView = Schema.Struct({
   tested: Schema.optionalKey(
     Schema.Struct({ at: Text(40), ok: Schema.Boolean, reason: Schema.optionalKey(Text(500)) }),
   ),
+  /** Why the last Check access could not settle this model, such as an overload; access is unchanged. */
+  checkError: Schema.optionalKey(Schema.Struct({ at: Text(40), reason: Text(500) })),
   usage: Schema.optionalKey(ApiKeyHarnessUsage),
 });
 export type ApiKeyModelView = typeof ApiKeyModelView.Type;

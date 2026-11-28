@@ -11,10 +11,8 @@ import {
   checkSummary,
   groupModels,
   harnessUsageLine,
-  limitDetails,
-  limitText,
   modelLimits,
-  modelLimitText,
+  modelLimitSummary,
   modelTestState,
 } from "./apiKeys.logic";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -181,7 +179,7 @@ function ModelRow({
 }) {
   const test = modelTestState(model);
   const usage = harnessUsageLine(model.usage);
-  const limits = modelLimits(apiKey, model.id);
+  const limitSummary = modelLimitSummary(model, modelLimits(apiKey, model.id), formatUntil);
   return (
     <li className="grid gap-1">
       <div className="flex min-w-0 items-center gap-1.5">
@@ -194,7 +192,7 @@ function ModelRow({
             Tested ✓
           </Badge>
         ) : null}
-        {test === "failed" ? (
+        {test === "failed" && limitSummary === null ? (
           <Badge variant="error" size="sm">
             Test failed
           </Badge>
@@ -217,42 +215,36 @@ function ModelRow({
           Test
         </Button>
       </div>
-      {model.tested?.ok === false && model.tested.reason ? (
+      {model.tested?.ok === false && model.tested.reason && limitSummary === null ? (
         <p className="text-muted-foreground">{model.tested.reason}</p>
+      ) : null}
+      {model.checkError && limitSummary === null ? (
+        <p className="text-muted-foreground">Check failed: {model.checkError.reason}</p>
       ) : null}
       {usage ? (
         <p className="text-muted-foreground">
           {usage} <span>· Estimated · this harness only</span>
         </p>
       ) : null}
-      {model.limits?.map((limit) => (
-        <p
-          key={`${limit.quotaId ?? `${limit.unit}:${limit.window}`}:${limit.observedAt}`}
-          className="text-muted-foreground"
-        >
-          {modelLimitText(limit, formatUntil)}
-        </p>
-      ))}
-      {limits.map((limit) => (
-        <div
-          key={`${limit.scope}:${limit.observedAt}`}
-          className="flex min-w-0 items-center gap-1.5 text-warning-foreground"
-        >
+      {limitSummary ? (
+        <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
           <Tooltip>
             <TooltipTrigger
-              render={<span tabIndex={0} className="min-w-0 flex-1 cursor-default" />}
+              render={<span tabIndex={0} className="min-w-0 flex-1 cursor-default truncate" />}
             >
-              {limitText(limit, formatUntil, apiKey.tier?.label)}
+              {limitSummary.line}
             </TooltipTrigger>
-            <TooltipPopup side="left" sideOffset={16}>
-              <div className="flex flex-col gap-0.5">
-                {limitDetails(limit).map((detail) => (
-                  <span key={detail} className="text-foreground">
-                    {detail}
-                  </span>
-                ))}
-              </div>
-            </TooltipPopup>
+            {limitSummary.details.length > 0 ? (
+              <TooltipPopup side="left" sideOffset={16}>
+                <div className="flex max-w-80 flex-col gap-0.5">
+                  {limitSummary.details.map((detail) => (
+                    <span key={detail} className="text-foreground">
+                      {detail}
+                    </span>
+                  ))}
+                </div>
+              </TooltipPopup>
+            ) : null}
           </Tooltip>
           <Button
             size="xs"
@@ -271,7 +263,7 @@ function ModelRow({
             Clear
           </Button>
         </div>
-      ))}
+      ) : null}
     </li>
   );
 }

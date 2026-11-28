@@ -17,6 +17,7 @@ import {
   groupModels,
   harnessUsageLine,
   limitText,
+  modelLimitSummary,
   modelLimitText,
   modelTestState,
   referenceLines,
@@ -189,6 +190,27 @@ describe("modelLimitText", () => {
     ).toBe("1M input tokens");
     expect(modelLimitText(modelLimit(), untilTime)).toBe("limit");
     expect(modelLimitText(modelLimit({ until: "soon" }), () => "")).toBe("limit · resets soon");
+  });
+
+  it("puts requests per day on the row and the rest of an excluded model's limits in the tooltip", () => {
+    // The four limits Google reported for gemini-4-argon on a free-tier key, in its own order (2026-11-27).
+    const argon = model({
+      access: "not-in-tier",
+      limits: [
+        modelLimit({ allowance: 0, unit: "input-tokens", window: "day" }),
+        modelLimit({ allowance: 0, unit: "input-tokens", window: "minute" }),
+        modelLimit({ allowance: 0, unit: "requests", window: "minute" }),
+        modelLimit({ allowance: 0, unit: "requests", window: "day" }),
+      ],
+    });
+    const summary = modelLimitSummary(argon, [], untilTime)!;
+    expect(summary.line).toBe("0 requests/day");
+    expect(summary.details).toEqual([
+      "0 requests/minute",
+      "0 input tokens/day",
+      "0 input tokens/minute",
+    ]);
+    expect(modelLimitSummary(model(), [], untilTime)).toBeNull();
   });
 });
 
