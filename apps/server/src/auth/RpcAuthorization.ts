@@ -246,6 +246,9 @@ export const RPC_REQUIRED_SCOPES = {
   [AETHERIA_WS_METHODS.subscriptionAccountsRead]: AuthProvidersManageScope,
   [AETHERIA_WS_METHODS.subscriptionAccountsChange]: AuthProvidersManageScope,
   [AETHERIA_WS_METHODS.subscriptionAccountsChanges]: AuthProvidersManageScope,
+  [AETHERIA_WS_METHODS.apiKeysRead]: AuthProvidersManageScope,
+  [AETHERIA_WS_METHODS.apiKeysChange]: AuthProvidersManageScope,
+  [AETHERIA_WS_METHODS.apiKeysChanges]: AuthProvidersManageScope,
   // AETHERIA-IP:IP-58 explicit scopes for the declared region registry (M10 step 23): both methods change only the caller's own client record, so orchestration:read suffices
   [AETHERIA_WS_METHODS.regionsReport]: AuthOrchestrationReadScope,
   [AETHERIA_WS_METHODS.regionsRead]: AuthOrchestrationReadScope,

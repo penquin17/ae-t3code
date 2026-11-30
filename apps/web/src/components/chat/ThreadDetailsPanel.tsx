@@ -20,6 +20,7 @@ import { memo, useState, type ComponentProps } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { ApiKeysSection } from "./ApiKeysSection";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadServersPanel } from "./ThreadServersPanel";
@@ -215,10 +216,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               ) : null}
 
               {visible.subscriptionUsage && props.showSubscriptionUsage ? (
-                <ThreadDetailsSubscriptionUsage
-                  environmentId={props.environmentId}
-                  manageAccounts
-                />
+                <>
+                  <ThreadDetailsSubscriptionUsage
+                    environmentId={props.environmentId}
+                    manageAccounts
+                  />
+                  <ApiKeysSection environmentId={props.environmentId} />
+                </>
               ) : null}
 
               {props.gitCwd && (show.branch || show.git) ? (

@@ -26,6 +26,7 @@ import * as AetheriaDeliverables from "./aetheria/deliverablesRpc.ts";
 import * as AetheriaJobs from "./aetheria/jobsRpc.ts";
 import * as AetheriaUsage from "./aetheria/usageRpc.ts";
 import { makeSubscriptionAccountsRpc } from "./aetheria/subscriptionAccountsRpc.ts";
+import { listPiModelIds, makeApiKeysRpc } from "./aetheria/apiKeysRpc.ts";
 // AETHERIA-IP:IP-60 the declared region registry's client methods and the subscribeThread observer (Aetheria-owned); the principal comes from the connection
 import * as AetheriaRegions from "./aetheria/regionsRpc.ts";
 // AETHERIA-IP:IP-65 the goal strip's and the workflow runs' client methods (Aetheria-owned); the actor comes from the connection
@@ -318,6 +319,14 @@ const aetheriaSubscriptionAccounts = makeSubscriptionAccountsRpc({
   },
   startSignIn: ({ provider, agentDir, interaction }) =>
     startSubscriptionAccountSignIn({ provider, agentDir, interaction }),
+});
+
+const aetheriaApiKeys = makeApiKeysRpc({
+  stateRoot: process.env.AETHERIA_STATE_ROOT,
+  knownModels: (provider) => {
+    const agentDir = process.env.AETHERIA_PI_AGENT_DIR;
+    return agentDir === undefined ? Promise.resolve([]) : listPiModelIds(agentDir, provider);
+  },
 });
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
@@ -3531,6 +3540,11 @@ export const layerWsRpc = (
           aetheriaSubscriptionAccounts.change(aetheriaActor, input),
         [AETHERIA_WS_METHODS.subscriptionAccountsChanges]: (input) =>
           aetheriaSubscriptionAccounts.changes(aetheriaActor, input),
+        [AETHERIA_WS_METHODS.apiKeysRead]: (input) => aetheriaApiKeys.read(aetheriaActor, input),
+        [AETHERIA_WS_METHODS.apiKeysChange]: (input) =>
+          aetheriaApiKeys.change(aetheriaActor, input),
+        [AETHERIA_WS_METHODS.apiKeysChanges]: (input) =>
+          aetheriaApiKeys.changes(aetheriaActor, input),
         // AETHERIA-IP:IP-60 the declared region registry (M10 step 23). T3 authorizes the read scope before these run (IP-58); each handler re-reads the device session on every call and the state binds the client to this connection's principal
         [AETHERIA_WS_METHODS.regionsReport]: (input) =>
           AetheriaRegions.regionsReport(aetheriaRegionConnection, aetheriaActor, input),

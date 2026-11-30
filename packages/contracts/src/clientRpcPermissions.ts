@@ -19,6 +19,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   "aetheria.subscriptionAccounts.read": AuthProvidersManageScope,
   "aetheria.subscriptionAccounts.change": AuthProvidersManageScope,
   "aetheria.subscriptionAccounts.changes": AuthProvidersManageScope,
+  "aetheria.apiKeys.read": AuthProvidersManageScope,
+  "aetheria.apiKeys.change": AuthProvidersManageScope,
+  "aetheria.apiKeys.changes": AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,

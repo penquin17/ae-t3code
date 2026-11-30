@@ -258,6 +258,9 @@ const RPC_AGGREGATES = {
   [AETHERIA_WS_METHODS.subscriptionAccountsRead]: "aetheria",
   [AETHERIA_WS_METHODS.subscriptionAccountsChange]: "aetheria",
   [AETHERIA_WS_METHODS.subscriptionAccountsChanges]: "aetheria",
+  [AETHERIA_WS_METHODS.apiKeysRead]: "aetheria",
+  [AETHERIA_WS_METHODS.apiKeysChange]: "aetheria",
+  [AETHERIA_WS_METHODS.apiKeysChanges]: "aetheria",
   // AETHERIA-IP:IP-59 span-aggregate labels for the declared region registry (M10 step 23); same exhaustive map
   [AETHERIA_WS_METHODS.regionsReport]: "aetheria",
   [AETHERIA_WS_METHODS.regionsRead]: "aetheria",

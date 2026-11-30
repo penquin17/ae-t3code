@@ -97,6 +97,17 @@ import {
 } from "./subscriptionAccountOperations.ts";
 
 export * from "./subscriptionAccountOperations.ts";
+import {
+  ApiKeysChangeEvent,
+  ApiKeysChangePayload,
+  ApiKeysChangeResult,
+  ApiKeysChangesPayload,
+  ApiKeysError,
+  ApiKeysReadPayload,
+  ApiKeysReadResult,
+} from "./apiKeyOperations.ts";
+
+export * from "./apiKeyOperations.ts";
 
 export const AETHERIA_WS_METHODS = {
   compositionStatus: "aetheria.composition.status",
@@ -135,6 +146,10 @@ export const AETHERIA_WS_METHODS = {
   subscriptionAccountsRead: "aetheria.subscriptionAccounts.read",
   subscriptionAccountsChange: "aetheria.subscriptionAccounts.change",
   subscriptionAccountsChanges: "aetheria.subscriptionAccounts.changes",
+  // API keys: read, change, and the change stream all use the providers-manage scope.
+  apiKeysRead: "aetheria.apiKeys.read",
+  apiKeysChange: "aetheria.apiKeys.change",
+  apiKeysChanges: "aetheria.apiKeys.changes",
   // M10 step 23 (D17, XC-19): the declared region registry. `report` replaces this client's mounted-region set; `read` returns this connection's own stored client. Both are `orchestration:read`: they change only the caller's own record.
   regionsReport: "aetheria.regions.report",
   regionsRead: "aetheria.regions.read",
@@ -354,6 +369,27 @@ const AetheriaSubscriptionAccountsRpcGroup = RpcGroup.make(
   AetheriaSubscriptionAccountsChangeRpc,
   AetheriaSubscriptionAccountsChangesRpc,
 );
+const AetheriaApiKeysReadRpc = Rpc.make(AETHERIA_WS_METHODS.apiKeysRead, {
+  payload: ApiKeysReadPayload,
+  success: ApiKeysReadResult,
+  error: ApiKeysError,
+}).annotate(Rpc.ParseOptions, STRICT_WIRE);
+const AetheriaApiKeysChangeRpc = Rpc.make(AETHERIA_WS_METHODS.apiKeysChange, {
+  payload: ApiKeysChangePayload,
+  success: ApiKeysChangeResult,
+  error: ApiKeysError,
+}).annotate(Rpc.ParseOptions, STRICT_WIRE);
+const AetheriaApiKeysChangesRpc = Rpc.make(AETHERIA_WS_METHODS.apiKeysChanges, {
+  payload: ApiKeysChangesPayload,
+  success: ApiKeysChangeEvent,
+  error: ApiKeysError,
+  stream: true,
+}).annotate(Rpc.ParseOptions, STRICT_WIRE);
+const AetheriaApiKeysRpcGroup = RpcGroup.make(
+  AetheriaApiKeysReadRpc,
+  AetheriaApiKeysChangeRpc,
+  AetheriaApiKeysChangesRpc,
+);
 
 const AetheriaRegionsReportRpc = Rpc.make(AETHERIA_WS_METHODS.regionsReport, {
   payload: RegionsReportPayload,
@@ -422,6 +458,7 @@ export const AetheriaRpcGroup = RpcGroup.make(AetheriaCompositionStatusRpc)
   .merge(AetheriaJobsRpcGroup)
   .merge(AetheriaUsageRpcGroup)
   .merge(AetheriaSubscriptionAccountsRpcGroup)
+  .merge(AetheriaApiKeysRpcGroup)
   .merge(AetheriaRegionsRpcGroup)
   .merge(AetheriaGoalsRpcGroup)
   .merge(AetheriaInspectRpcGroup);
