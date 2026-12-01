@@ -270,7 +270,7 @@ function bootstrapTitlePlugin(): Plugin {
       development = !config.isProduction;
     },
     transformIndexHtml(html) {
-      // AETHERIA-IP:IP-71 index.html carries Aetheria's own title (IP-36) with no stage, so T3's channel stamp is not applied to it
+      // AETHERIA-IP:IP-73 index.html carries Aetheria's own title (IP-36) with no stage, so T3's channel stamp is not applied to it
       if (html.includes("<title>Aetheria")) return html;
       const stageLabel = resolveWebAppStageLabel({
         hostedAppChannel: configuredHostedAppChannel,

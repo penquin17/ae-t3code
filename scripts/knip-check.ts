@@ -53,6 +53,7 @@ const EXPORT_WORKSPACES = [
   "packages/source-control-gitlab",
   "packages/source-control-tanstack-source",
   "packages/source-control-testing",
+  // AETHERIA-IP:IP-74 the added Aetheria workspaces are export-checked like every other package
   "packages/aetheria-server",
   "packages/aetheria-contracts",
 ];
