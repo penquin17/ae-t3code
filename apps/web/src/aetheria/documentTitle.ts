@@ -14,29 +14,44 @@ export function startAetheriaDocumentTitle(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
 ): () => void {
-  const readOpenThreadTitle = (): string | null => {
+  const readOpenThreadRef = () => {
     const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
     const draft =
       target?.kind === "draft"
         ? useComposerDraftStore.getState().getDraftSession(target.draftId)
         : null;
-    const ref = resolveActiveThreadRouteRef(target, draft);
+    return resolveActiveThreadRouteRef(target, draft);
+  };
+  // The open thread's own shell, as T3's title reads it: the shell list leaves out threads it has not listed (older settled ones).
+  const readOpenThreadTitle = (): string | null => {
+    const ref = readOpenThreadRef();
     if (ref === null) return null;
-    const shell = registry
-      .get(environmentThreadShells.quietThreadShellsAtom)
-      .find((thread) => thread.environmentId === ref.environmentId && thread.id === ref.threadId);
-    return shell?.title ?? null;
+    return registry.get(environmentThreadShells.quietThreadShellAtom(ref))?.title ?? null;
   };
 
   return startTitleSync({
     readOpenThreadTitle,
     subscribe: (notify) => {
-      const stops = [
-        registry.subscribe(environmentThreadShells.quietThreadShellsAtom, notify),
-        router.subscribe("onResolved", notify),
-        useComposerDraftStore.subscribe(notify),
-      ];
+      let watched: string | null = null;
+      let stopShell: (() => void) | null = null;
+      // Follows the open thread's shell: re-subscribed whenever the route opens another thread.
+      const follow = () => {
+        const ref = readOpenThreadRef();
+        const key = ref === null ? null : `${ref.environmentId}/${ref.threadId}`;
+        if (key !== watched) {
+          stopShell?.();
+          stopShell =
+            ref === null
+              ? null
+              : registry.subscribe(environmentThreadShells.quietThreadShellAtom(ref), notify);
+          watched = key;
+        }
+        notify();
+      };
+      const stops = [router.subscribe("onResolved", follow), useComposerDraftStore.subscribe(follow)];
+      follow();
       return () => {
+        stopShell?.();
         for (const stop of stops) stop();
       };
     },

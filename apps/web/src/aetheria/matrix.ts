@@ -15,15 +15,14 @@ export const captureName = (
   state?: SidebarState,
 ) => `slice3-${surface}-${width}-${mode}${state ? `-${state}` : ""}.png`;
 
-/** The surfaces added for F1: Settings → Appearance, a live palette preview, both dialogs and the standalone page header. */
+/** The surfaces added for F1: Settings → Appearance, a live palette preview, the welcome page, the update dialog and the standalone page header. */
 export type SurfaceB =
   | "appearance"
   | "preview"
-  | "wizard"
+  | "welcome"
   | "update"
   | "standalone"
   | "safearea-hero"
-  | "safearea-wizard"
   | "safearea-update";
 
 export const captureNameB = (surface: SurfaceB, width: number, mode: "light" | "dark") =>

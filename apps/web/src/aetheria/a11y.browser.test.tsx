@@ -143,6 +143,9 @@ async function tabToBrand(): Promise<number> {
   return place;
 }
 
+/** The index route, or the new draft it opens. */
+const HOME_PATH = /^\/(draft\/[^/]+)?$/;
+
 describe("names and keyboard reach on the identity surfaces", () => {
   it.each(MODES)(
     "every interactive element on the thread and hero pages has a name, in %s mode",
@@ -182,14 +185,15 @@ describe("names and keyboard reach on the identity surfaces", () => {
         "Aetheria home",
       );
       await userEvent.keyboard("{Enter}");
+      // Home is the index route, which since the upstream merge of 2026-11-30 opens a new draft at once.
       const went = await expect
-        .poll(() => app.router.state.location.pathname, { timeout: 3000 })
-        .toBe("/")
+        .poll(() => HOME_PATH.test(app.router.state.location.pathname), { timeout: 3000 })
+        .toBe(true)
         .then(() => true)
         .catch(() => false);
       if (went) return;
     }
-    expect(app.router.state.location.pathname).toBe("/");
+    expect(app.router.state.location.pathname).toMatch(HOME_PATH);
   });
 });
 

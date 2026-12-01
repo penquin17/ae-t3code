@@ -73,6 +73,8 @@ async function loadExtension(options: LoadOptions = {}) {
         everyHandler.set(name, [...(everyHandler.get(name) ?? []), handler]);
       },
       registerTool: () => undefined,
+      // Upstream's extension registers a /service-tier command since the merge of 2026-11-30.
+      registerCommand: () => undefined,
       getActiveTools: () => ["read"],
       setActiveTools: () => undefined,
       getAllTools: () => [],

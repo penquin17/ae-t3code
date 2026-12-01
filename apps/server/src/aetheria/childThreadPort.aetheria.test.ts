@@ -57,6 +57,14 @@ import { forkSlotKey, requestPiSessionId } from "./piSessionIdSeam.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
+// Aetheria's children run on Pi: one process per thread. The Codex shape (one shared process) takes another Stop path in T3.
+const PiShapedCapabilities = {
+  ...CodexProviderCapabilitiesV2,
+  sessions: {
+    ...CodexProviderCapabilitiesV2.sessions,
+    supportsMultipleProviderThreadsPerSession: false,
+  },
+} as const;
 const modelSelection = { instanceId, model: "test-model" };
 /** The Pi session id the children service chose for the child and asks the Pi adapter to open the session with. */
 const CHOSEN = "0197d3c0-aaaa-7000-8000-00000000cafe";
@@ -79,7 +87,7 @@ const scriptedProvider = Effect.fn("childThreadPort.scriptedProvider")(function*
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(PiShapedCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -124,7 +132,7 @@ const scriptedProvider = Effect.fn("childThreadPort.scriptedProvider")(function*
             status: "ready",
             cwd,
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: PiShapedCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -183,8 +191,31 @@ const scriptedProvider = Effect.fn("childThreadPort.scriptedProvider")(function*
               });
             }),
           steerTurn: () => Effect.void,
+          // Like Pi, the provider confirms an interrupt by reporting the turn ended: upstream's Stop waits for that report.
           interruptTurn: (input) =>
-            Effect.sync(() => void log.interrupted.push(String(input.providerThread.appThreadId))),
+            Effect.gen(function* () {
+              log.interrupted.push(String(input.providerThread.appThreadId));
+              const turn = log.started.find(
+                (t) => ProviderTurnId.make(`provider-turn:${t.attemptId}`) === input.providerTurnId,
+              );
+              if (turn === undefined) return;
+              const at = yield* DateTime.now;
+              yield* Queue.offer(events, {
+                type: "provider_turn.updated",
+                driver,
+                providerTurn: {
+                  id: input.providerTurnId,
+                  providerThreadId: turn.providerThread.id,
+                  nodeId: turn.rootNodeId,
+                  runAttemptId: turn.attemptId,
+                  nativeTurnRef: { driver, nativeId: `native:${turn.attemptId}`, strength: "strong" },
+                  ordinal: turn.providerTurnOrdinal,
+                  status: "interrupted",
+                  startedAt: at,
+                  completedAt: at,
+                },
+              });
+            }),
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () => Effect.die("unused"),
           rollbackThread: () => Effect.die("unused"),
@@ -506,7 +537,8 @@ const parentWithRunningChild = (script: Script) =>
     return { port, parent, children, taskStatuses, worker };
   });
 
-it.effect(
+// Live clock: since the upstream merge of 2026-11-30 T3's Stop waits on a timer, which a TestClock never advances.
+it.live(
   "the root's stop through the port (stopDelegatedTasks false) interrupts the root's own run and never asks the provider to interrupt the child's (this test can fail: see the contrast)",
   () =>
     scenario("root-stop", (script) =>
@@ -537,7 +569,8 @@ it.effect(
     ),
 );
 
-it.effect(
+// Live clock: since the upstream merge of 2026-11-30 T3's Stop waits on a timer, which a TestClock never advances.
+it.live(
   "contrast: T3's own cascade (ThreadManagementService.stopDelegatedTasks, what its Stop button uses) does stop the child, so the test above can fail",
   () =>
     scenario("root-stop-cascade", (script) =>

@@ -123,7 +123,7 @@ describe("the registered edit sites", () => {
     ["IP-29", "branding.ts", () => read("branding.ts")],
     ["IP-30", "appInit.tsx", () => read("appInit.tsx")],
     ["IP-31", "SidebarChrome.tsx", () => read("components/sidebar/SidebarChrome.tsx")],
-    ["IP-32", "WelcomeWizard.tsx", () => read("components/onboarding/WelcomeWizard.tsx")],
+    ["IP-32", "WelcomePage.tsx", () => read("components/onboarding/WelcomePage.tsx")],
     [
       "IP-33",
       "UpdateEverythingDialog.tsx",
@@ -165,21 +165,21 @@ describe("the named shell chrome (R3)", () => {
     expect(text).not.toContain("T3 Code");
   });
 
-  it("replaces the welcome wizard title and identity, and keeps its instructional T3 strings", () => {
-    const text = read("components/onboarding/WelcomeWizard.tsx");
-    expect(text).toContain('title="Set up Aetheria"');
-    expect(text).toContain("AetheriaWordmark");
+  // Upstream replaced the welcome wizard with a welcome page (2026-11-30 merge); its heading carries the name, and its
+  // instructional strings that mean T3 itself stay.
+  it("replaces the welcome page heading, and keeps its instructional T3 strings", () => {
+    const text = read("components/onboarding/WelcomePage.tsx");
+    expect(text).toContain("<T>Welcome to Aetheria</T>");
+    expect(text).not.toContain("Welcome to T3 Code");
     expect(text).not.toContain("T3Wordmark");
-    expect(text).not.toContain('aria-label="T3 Code"');
-    expect(text).toContain("T3 Code collects anonymous usage data");
-    expect(text).toContain("Keep T3 Code running.");
-    expect(text).toContain("start T3 Code or run");
+    expect(text).toContain("T3 Code collects pseudonymous product usage data");
+    expect(text).toContain("Use T3 Code on your phone");
   });
 
   it("replaces the update dialog's product name and keeps its actions", () => {
     const text = read("components/sidebar/UpdateEverythingDialog.tsx");
     expect(text).not.toContain("T3 Code");
-    expect(text).toContain("<span>Aetheria</span>");
+    expect(text).toContain('<span role="columnheader">Aetheria</span>');
     expect(text).toContain('<span className="font-mono text-xs">{version}</span>');
     // The dialog's own props and handlers are not touched.
     for (const identifier of [

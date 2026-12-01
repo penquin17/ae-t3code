@@ -887,10 +887,13 @@ it.live(
         // BOTH children's turns are interrupted at the provider (each call names its own thread and that thread's started provider turn), and both reach T3's terminal `interrupted` state.
         for (const id of [running, idle]) {
           const startedTurn = w.script.started.find((t) => String(t.threadId) === id);
+          // Since upstream d7454f7e39 the stopped delegate's session is released, and that detach may interrupt the same turn again.
+          const calls = w.script.interruptCalls.filter((c) => c.thread === id);
+          assert.isAtLeast(calls.length, 1, `a provider interrupt on ${id}`);
           assert.deepEqual(
-            w.script.interruptCalls.filter((c) => c.thread === id),
-            [{ thread: id, turn: `provider-turn:${startedTurn?.attemptId}` }],
-            `exactly one provider interrupt, for the started turn, on ${id}`,
+            [...new Set(calls.map((c) => c.turn))],
+            [`provider-turn:${startedTurn?.attemptId}`],
+            `every provider interrupt on ${id} names its started turn, and no other`,
           );
         }
         assert.equal((yield* w.runOf(running))?.status, "interrupted");
@@ -954,17 +957,28 @@ it.live(
         yield* w.worker.drain();
         // The provider's first events now reach T3, late, as they would from a real provider.
         yield* w.script.release;
-        yield* w.until("both children's provider turns to be interrupted at the provider", () =>
-          [first, second].every((id) => w.script.interruptCalls.some((c) => c.thread === id)),
+        // Since upstream d7454f7e39 a stopped delegate counts as finished and its per-thread session is released
+        // ("Delegated task finished."), which ends Pi's process and the late turn with it. Either that release or an
+        // interrupt at the provider must reach each child: no child's provider work may run on unseen.
+        const released = (id: string) =>
+          w.domainEvents.some(
+            (e) =>
+              e.type === "provider-session.detached" &&
+              e.threadId === id &&
+              e.reason === "Delegated task finished.",
+          );
+        const interruptedAtProvider = (id: string) =>
+          w.script.interruptCalls.some((c) => c.thread === id);
+        yield* w.until("both children's provider turns to be interrupted or their sessions released", () =>
+          [first, second].every((id) => interruptedAtProvider(id) || released(id)),
         );
         yield* w.worker.drain();
         for (const id of [first, second]) {
           const startedTurn = w.script.started.find((t) => String(t.threadId) === id);
-          assert.deepEqual(
-            w.script.interruptCalls.filter((c) => c.thread === id),
-            [{ thread: id, turn: `provider-turn:${startedTurn?.attemptId}` }],
-            `exactly one provider interrupt, for the started turn, on ${id}`,
-          );
+          const calls = w.script.interruptCalls.filter((c) => c.thread === id);
+          assert.isTrue(calls.length > 0 || released(id), `${id}: interrupted or released`);
+          for (const call of calls)
+            assert.equal(call.turn, `provider-turn:${startedTurn?.attemptId}`, `${id}: interrupt names its started turn`);
           assert.equal((yield* w.runOf(id))?.status, "interrupted");
         }
         yield* Effect.promise(() => svc.stop());
@@ -975,7 +989,7 @@ it.live(
 
 // =========================================================================================================================================== case 2
 it.live(
-  "case 2: T3's close of a child (thread.stop) detaches no provider session and revokes nothing; only a terminal thread.archive detaches it (the credential revocation is T3's own terminal-detach rule)",
+  "case 2: T3's close of a child (thread.stop) adds no detach of its own (only upstream's release of a finished delegate); a terminal thread.archive detaches it with its archive reason (the credential revocation is T3's own terminal-detach rule)",
   () =>
     world("revocation", (w) =>
       Effect.gen(function* () {
@@ -1004,9 +1018,20 @@ it.live(
         yield* w.worker.drain();
         yield* Effect.sleep("100 millis");
         yield* w.worker.drain();
-        assert.deepEqual(detachedFor(closing), [], "children.close detached no provider session");
+        // Upstream (d7454f7e39) releases a finished delegate's per-thread process with its own reason; close itself adds no detach.
+        assert.deepEqual(
+          detachedFor(closing).filter((e) => e.reason !== "Delegated task finished."),
+          [],
+          "children.close detached no provider session",
+        );
+        // Since upstream d7454f7e39 a stopped delegate counts as finished and its per-thread process is released, so the
+        // closed child is no longer resident; a later follow-up resumes it from its session file (followupDelivery covers that).
         const status = yield* Effect.promise(() => w.port.status({ threadId: closing }));
-        assert.isTrue(status.ok && status.status.resident !== false, JSON.stringify(status));
+        assert.isTrue(status.ok, JSON.stringify(status));
+        assert.isTrue(
+          detachedFor(closing).every((e) => e.reason === "Delegated task finished."),
+          "the only detach after close is upstream's release of the finished delegate",
+        );
 
         // The contrast that makes the absence mean something: T3's terminal command does detach, with T3's own reason.
         yield* w.threads.dispatch({

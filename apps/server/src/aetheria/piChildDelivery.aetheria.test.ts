@@ -104,6 +104,7 @@ interface Stamped {
   readonly type: string;
   readonly threadId?: string | undefined;
   readonly status?: string | undefined;
+  readonly runId?: string | undefined;
 }
 
 it.live(
@@ -133,11 +134,12 @@ it.live(
         yield* orchestrator.streamDomainEvents.pipe(
           Stream.runForEach((event) =>
             Effect.sync(() => {
-              const payload = (event as { payload?: { status?: string } }).payload;
+              const payload = (event as { payload?: { status?: string; id?: string } }).payload;
               seen.push({
                 type: event.type,
                 threadId: (event as { threadId?: string }).threadId,
                 status: payload?.status,
+                runId: payload?.id,
               });
             }),
           ),
@@ -257,12 +259,11 @@ it.live(
         assert.include(parentRequests[0]!.text ?? "", "PARENT");
         assert.notInclude(parentRequests[1]!.text ?? "", "PARENT");
         assert.isAbove((parentRequests[1]!.text ?? "").length, 0);
-        assert.lengthOf(
-          seen.filter(
-            (e) => e.type === "run.updated" && e.threadId === child && TERMINAL.has(e.status ?? ""),
-          ),
-          1,
+        const childTerminalUpdates = seen.filter(
+          (e) => e.type === "run.updated" && e.threadId === child && TERMINAL.has(e.status ?? ""),
         );
+        // One child run; T3 may re-publish its settled state (a later run.updated of the same run).
+        assert.lengthOf(new Set(childTerminalUpdates.map((e) => e.runId)), 1);
         // `subagent.updated` fires for the completion and again for T3's own delivery-state bookkeeping, so it is not a count of deliveries; the task's
         // recorded delivery state is: T3 marks it delivered, and the one delivery message above is the only copy.
         const finalTask = (yield* orchestrator.getThreadProjection(parent)).subagents.find(

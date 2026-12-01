@@ -100,6 +100,7 @@ interface Stamped {
   readonly type: string;
   readonly threadId?: string | undefined;
   readonly status?: string | undefined;
+  readonly runId?: string | undefined;
 }
 
 interface Ctx {
@@ -150,11 +151,12 @@ const scenario = <A, E, R>(name: string, body: (ctx: Ctx) => Effect.Effect<A, E,
       yield* orchestrator.streamDomainEvents.pipe(
         Stream.runForEach((event) =>
           Effect.sync(() => {
-            const payload = (event as { payload?: { status?: string } }).payload;
+            const payload = (event as { payload?: { status?: string; id?: string } }).payload;
             seen.push({
               type: event.type,
               threadId: (event as { threadId?: string }).threadId,
               status: payload?.status,
+              runId: payload?.id,
             });
           }),
         ),
@@ -216,10 +218,16 @@ const scenario = <A, E, R>(name: string, body: (ctx: Ctx) => Effect.Effect<A, E,
         s.prompt.startsWith("retry-task"),
       )!;
       const child = first.childThreadId!;
+      // Distinct runs: T3 may re-publish a settled run's state as a second run.updated.
       const childTerminalRuns = () =>
-        seen.filter(
-          (e) => e.type === "run.updated" && e.threadId === child && TERMINAL.has(e.status ?? ""),
-        ).length;
+        new Set(
+          seen
+            .filter(
+              (e) =>
+                e.type === "run.updated" && e.threadId === child && TERMINAL.has(e.status ?? ""),
+            )
+            .map((e) => e.runId),
+        ).size;
       yield* worker.drain();
       for (let attempt = 0; attempt < 120 && childTerminalRuns() < 1; attempt += 1)
         yield* settle(1);

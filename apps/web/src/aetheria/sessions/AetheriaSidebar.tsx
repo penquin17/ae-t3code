@@ -14,13 +14,21 @@ import { SessionsPanel } from "./SessionsPanel";
 export function AetheriaSidebar() {
   const { isMobile } = useSidebar();
   const open = useSidebarVisibility();
-  useRegion(REGION.sidebar, () => ({ state: { mobile: isMobile } }), { visible: open });
+  // T3 keeps the closed phone sheet mounted, so the sidebar's regions are declared only while it is shown there,
+  // as when the closed sheet was unmounted; the desktop sidebar keeps declaring them, open or collapsed.
+  const shown = !isMobile || open;
+  useRegion(shown ? REGION.sidebar : null, () => ({ state: { mobile: isMobile } }), {
+    visible: open,
+  });
   return (
     <>
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent>
-        <ConnectionStatus className="mx-2 mb-2 w-auto" region={REGION.sidebarConnection} />
-        <SessionsPanel region={REGION.sidebarSessions} />
+        <ConnectionStatus
+          className="mx-2 mb-2 w-auto"
+          {...(shown ? { region: REGION.sidebarConnection } : {})}
+        />
+        <SessionsPanel {...(shown ? { region: REGION.sidebarSessions } : {})} />
       </SidebarContent>
       <SidebarChromeFooter />
     </>

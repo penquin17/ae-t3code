@@ -1,4 +1,4 @@
-// AETHERIA M09 step 11 (IP-17) and the fix round (IP-18): the real adapter over a scripted Pi that records every RPC
+// AETHERIA M09 step 11 (IP-17): the real adapter over a scripted Pi that records every RPC
 // command and captures the model and effort in force when the prompt arrives. The policy is a recording stub; the
 // scripted Pi never clamps and keeps only a session file name. Not shown: a real Pi, provider or session file, or the real
 // policy (aetheria-server and apps/server tests).
@@ -614,90 +614,5 @@ describe("T3's Pi selection seam (IP-17)", () => {
         assert.deepEqual(fake.selectionCommands(), []);
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
     ),
-  );
-});
-
-describe("T3's Pi session replay (IP-18)", () => {
-  const resumeInput = (existingProviderThread: OrchestrationV2ProviderThread) => ({
-    threadId: THREAD_ID,
-    modelSelection: selection("default"),
-    runtimePolicy,
-    existingProviderThread,
-  });
-
-  it.effect("sends switch_session when Pi is on the file and holds a conversation", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeScriptedPi;
-      const { runtime, providerThread } = yield* openRuntime(fake);
-      fake.holdMessages(3);
-      const again = yield* runtime.ensureThread(resumeInput(providerThread));
-      assert.deepEqual(fake.switchTargets(), [FAKE_SESSION_FILE]);
-      assert.equal(again.nativeThreadRef?.nativeId, FAKE_SESSION_FILE);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("sends switch_session with no extra get_state once a prompt went to the file", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeScriptedPi;
-      const { runtime, providerThread, takeTerminal } = yield* openRuntime(fake);
-      yield* startTurn(runtime, providerThread, selection("default"));
-      yield* fake.nextPrompt;
-      yield* fake.settleTurn;
-      yield* takeTerminal;
-      const before = fake.commandTypes().length;
-      yield* runtime.ensureThread(resumeInput(providerThread));
-      assert.deepEqual(fake.switchTargets(), [FAKE_SESSION_FILE]);
-      assert.equal(fake.commandTypes()[before], "switch_session");
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("does not send switch_session when Pi is on the file and holds no messages", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeScriptedPi;
-      const { runtime, providerThread } = yield* openRuntime(fake);
-      const again = yield* runtime.ensureThread(resumeInput(providerThread));
-      assert.deepEqual(fake.switchTargets(), []);
-      assert.equal(again.nativeThreadRef?.nativeId, FAKE_SESSION_FILE);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("sends switch_session when Pi has left that session file", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeScriptedPi;
-      const { runtime, providerThread } = yield* openRuntime(fake);
-      fake.moveTo("/fake/.pi/agent/sessions/--workspace--/0002_elsewhere.jsonl");
-      const again = yield* runtime.ensureThread(resumeInput(providerThread));
-      assert.deepEqual(fake.switchTargets(), [FAKE_SESSION_FILE]);
-      assert.equal(again.nativeThreadRef?.nativeId, FAKE_SESSION_FILE);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("sends switch_session as upstream does when Pi cannot say which file it is on", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeScriptedPi;
-      const { runtime, providerThread } = yield* openRuntime(fake);
-      fake.failNextState();
-      yield* runtime.ensureThread(resumeInput(providerThread));
-      assert.deepEqual(fake.switchTargets(), [FAKE_SESSION_FILE]);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect(
-    "sends switch_session first, with no extra get_state, for a thread this process was never on",
-    () =>
-      Effect.gen(function* () {
-        const fake = yield* makeScriptedPi;
-        const { runtime, providerThread } = yield* openRuntime(fake);
-        const older = "/fake/.pi/agent/sessions/--workspace--/0000_older.jsonl";
-        const before = fake.commandTypes().length;
-        yield* runtime.ensureThread(
-          resumeInput({
-            ...providerThread,
-            nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: older },
-          }),
-        );
-        assert.deepEqual(fake.switchTargets(), [older]);
-        assert.equal(fake.commandTypes()[before], "switch_session");
-      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });

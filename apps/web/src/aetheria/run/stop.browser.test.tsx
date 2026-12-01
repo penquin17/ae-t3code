@@ -171,8 +171,12 @@ describe("Stop in the real app sends the Aetheria tree Stop once and never T3's 
     await using _screen = app.screen;
     const button = stopButton();
     await button.click();
-    await button.click();
-    await button.click();
+    // Since the upstream merge of 2026-11-30 T3 hides the Stop button once a stop is under way; while it is
+    // still there, more clicks are tried, and either way only the first may send anything.
+    for (let more = 0; more < 2; more++) {
+      const shown = stopButton().elements();
+      if (shown.length > 0 && !(shown[0] as HTMLButtonElement).disabled) await stopButton().click();
+    }
     await expect.poll(() => callsTo("aetheria.children.cancelTree").length).toBe(1);
     expect(callsTo("aetheria.children.cancelTree").length).toBe(1);
     release(TREE());

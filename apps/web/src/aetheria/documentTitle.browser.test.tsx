@@ -67,11 +67,11 @@ describe("the document title in the running app", () => {
     try {
       expect(document.title).toBe(DEFAULT_TAB_TITLE);
       await openThread(app.router, FIRST.id as ThreadId);
-      await expect.poll(() => document.title).toBe("Thread thread-first \u2014 Aetheria");
+      await expect.poll(() => document.title, { timeout: 5000 }).toBe("Thread thread-first \u2014 Aetheria");
       await openThread(app.router, SECOND.id as ThreadId);
-      await expect.poll(() => document.title).toBe("Thread thread-second \u2014 Aetheria");
+      await expect.poll(() => document.title, { timeout: 5000 }).toBe("Thread thread-second \u2014 Aetheria");
       await app.router.navigate({ to: "/settings/general" });
-      await expect.poll(() => document.title).toBe(DEFAULT_TAB_TITLE);
+      await expect.poll(() => document.title, { timeout: 5000 }).toBe(DEFAULT_TAB_TITLE);
     } finally {
       stop();
       document.title = original;

@@ -71,7 +71,7 @@ it("mounts the PDF.js viewer and no unsandboxed frame for a PDF, even where nati
       <PreviewPane content={{ mode: "pdf", url }} title="plan.pdf" />,
       { container },
     );
-    await expect.element(screen.getByText("1 / 1 pages"), { timeout: 10_000 }).toBeVisible();
+    await expect.element(screen.getByText("1 / 1 page"), { timeout: 10_000 }).toBeVisible();
     expect(document.querySelector('canvas[aria-label="Page 1"]')).not.toBeNull();
     expect(unsandboxedOn(url)).toEqual([]);
     expect(

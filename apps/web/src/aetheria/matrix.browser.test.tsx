@@ -170,7 +170,8 @@ describe("the sidebar", () => {
         ).toBeGreaterThan(1000);
         await userEvent.keyboard("{Escape}");
         await expect
-          .poll(() => document.querySelector("[role='dialog']"), { timeout: 5000 })
+          // T3 keeps a closed phone sheet mounted, marked data-closed.
+          .poll(() => document.querySelector("[role='dialog']:not([data-closed])"), { timeout: 5000 })
           .toBeNull();
         expect(document.activeElement, "focus returns to the toggle").toBe(trigger);
         return;
@@ -183,7 +184,7 @@ describe("the sidebar", () => {
           .catch(() => undefined);
       }
       if (!visible(brandLink()))
-        state = document.querySelector("[role='dialog']") ? "sheet" : "collapsed";
+        state = document.querySelector("[role='dialog']:not([data-closed])") ? "sheet" : "collapsed";
       else {
         const link = brandLink()!;
         expect(
@@ -226,7 +227,11 @@ describe("touch targets at 390 px", () => {
   });
 });
 
-const dialogEl = () => document.querySelector<HTMLElement>("[role='dialog'], [role='alertdialog']");
+// A closed phone sidebar sheet stays mounted as a dialog marked data-closed; it is not the dialog under test.
+const dialogEl = () =>
+  document.querySelector<HTMLElement>(
+    "[role='dialog']:not([data-closed]), [role='alertdialog']:not([data-closed])",
+  );
 
 /** Nothing running and every ancestor of the dialog fully opaque, so what is captured is what is seen. */
 async function dialogSettled() {
@@ -443,25 +448,20 @@ describe("Settings → Appearance", () => {
   });
 });
 
-describe("the welcome wizard across the matrix", () => {
-  it.each(rows)(
-    "sits inside $width px, keeps focus inside and is captured, $mode",
-    async ({ width, mode }) => {
-      await using _reduce = await reducedMotion();
-      await prepare(width, heightFor(width), mode);
-      const app = await mountRoute("/welcome");
-      await using _screen = app.screen;
-      await expect.poll(() => dialogEl() !== null, { timeout: 15_000 }).toBe(true);
-      await expect.element(page.getByText("Connect your computers")).toBeVisible();
-      await dialogSettled();
-      expect(dialogEl()!.innerText).toContain("Set up Aetheria");
-      const fit = insideViewport(dialogEl()!, width, heightFor(width));
-      expect(fit.inside, `wizard box ${fit.box}`).toBe(true);
-      noHorizontalScroll(width);
-      expect(await focusStaysInside(6)).toBe(true);
-      expect((await shot(captureNameB("wizard", width, mode))).base64.length).toBeGreaterThan(1000);
-    },
-  );
+// Upstream replaced the welcome wizard dialog with a welcome page (merge of 2026-11-30); IP-32 names Aetheria in its heading.
+describe("the welcome page across the matrix", () => {
+  it.each(rows)("fits $width px and is captured, $mode", async ({ width, mode }) => {
+    await using _reduce = await reducedMotion();
+    await prepare(width, heightFor(width), mode);
+    const app = await mountRoute("/welcome");
+    await using _screen = app.screen;
+    await expect
+      .element(page.getByRole("heading", { name: "Welcome to Aetheria" }), { timeout: 15_000 })
+      .toBeVisible();
+    expect(document.body.innerText).not.toContain("Welcome to T3 Code");
+    noHorizontalScroll(width);
+    expect((await shot(captureNameB("welcome", width, mode))).base64.length).toBeGreaterThan(1000);
+  });
 });
 
 describe("the update dialog across the matrix", () => {
@@ -593,13 +593,14 @@ describe("safe areas at 390 px", () => {
   );
 
   it.each(MATRIX_MODES)(
-    "keeps both dialogs' controls out of the unsafe bands, %s mode",
+    "keeps the update dialog's controls out of the unsafe bands, %s mode",
     async (mode) => {
       await using _reduce = await reducedMotion();
       await prepare(390, HEIGHT, mode);
       await using _insets = await safeAreaInsets(PHONE_SAFE_AREA);
-      for (const surface of ["wizard", "update"] as const) {
-        const app = await mountRoute(surface === "wizard" ? "/welcome" : "/");
+      // The welcome wizard dialog this also measured is gone upstream; its page is captured above.
+      for (const surface of ["update"] as const) {
+        const app = await mountRoute("/");
         await using _screen = app.screen;
         if (surface === "update") {
           await expect
@@ -617,13 +618,6 @@ describe("safe areas at 390 px", () => {
           // Cancel button's lower edge reaches into the 34 px home-indicator band. Recorded, T3's component.
           // Measured: Cancel spans y 792 to 828 against a band that starts at 810.
           expect(unsafeControls(dialogEl()!, HEIGHT), `update dialog ${mode}`).toEqual(["Cancel"]);
-        } else {
-          await expect.poll(() => dialogEl() !== null, { timeout: 15_000 }).toBe(true);
-          await dialogSettled();
-          expect(
-            (await shot(captureNameB("safearea-wizard", 390, mode))).base64.length,
-          ).toBeGreaterThan(1000);
-          expect(unsafeControls(dialogEl()!, HEIGHT), `wizard ${mode}`).toEqual([]);
         }
       }
     },

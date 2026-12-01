@@ -478,12 +478,14 @@ it.effect(
   () => probe("running"),
 );
 
-it.effect(
+// Live clock: since the upstream merge of 2026-11-30 T3's Stop waits on a timer, which a TestClock never advances.
+it.live(
   "server-originated dispatch in the Stop window queues once; a repeat has no second effect",
   () => probe("stop-window"),
 );
 
-it.effect(
+// Live clock: since the upstream merge of 2026-11-30 T3's Stop waits on a timer, which a TestClock never advances.
+it.live(
   "server-originated dispatch after Stop starts a run once; a repeat has no second effect",
   () => probe("after-stop"),
 );

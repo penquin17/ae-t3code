@@ -3,7 +3,7 @@
 // opened from a trigger with fixture state). Contrast, names, keyboard, identity strings and actions.
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import type * as Context from "effect/Context";
 import { EnvironmentId } from "@t3tools/contracts";
 
@@ -88,108 +88,19 @@ async function tabOrder(limit: number): Promise<Element[]> {
   return seen;
 }
 
-describe("the welcome wizard, opened through the real /welcome route", () => {
-  async function openWizard(mode: Mode) {
+// Upstream replaced the welcome wizard dialog with a welcome page (merge of 2026-11-30); IP-32 names Aetheria in its heading.
+describe("the welcome page, opened through the real /welcome route", () => {
+  it.each(MODES)("shows Aetheria's name in its heading, not T3 Code, %s mode", async (mode) => {
     await prepare(1280, 800, mode);
     const app = await mountRoute("/welcome");
-    await expect.poll(() => dialog() !== null, { timeout: 15_000 }).toBe(true);
-    // Scoped to the dialog, not the page: a mount left behind by a timed-out test must not make this ambiguous.
+    await using _screen = app.screen;
     await expect
-      .poll(() => dialog()?.innerText.includes("Connect your computers") ?? false, {
-        timeout: 10_000,
-      })
-      .toBe(true);
-    await dialogSettled();
-    return app;
-  }
-
-  it.each(MODES)(
-    "shows Aetheria's identity and keeps T3's instructional text, %s mode",
-    async (mode) => {
-      const app = await openWizard(mode);
-      await using _screen = app.screen;
-      const text = dialog()!.innerText;
-      expect(text).toContain("Set up Aetheria");
-      expect(text).toContain("T3 Code collects anonymous usage data");
-      expect(text).not.toContain("Set up T3 Code");
-      expect(dialog()!.querySelector("img[src*='aetheria-mark']")).not.toBeNull();
-      expect(
-        accessibleName(dialog()!.querySelector("h1, h2, [data-slot='dialog-title']") ?? dialog()!),
-      ).toContain("Set up Aetheria");
-    },
-  );
-
-  it.each(MODES)("paints every enabled text pair at 4.5:1 or more, %s mode", async (mode) => {
-    const app = await openWizard(mode);
-    await using _screen = app.screen;
-    const samples = sampleText(dialog()!);
-    // Not vacuous: the dialog's headline, body, link and button texts were all really sampled.
-    for (const text of ["Aetheria", "Connect your computers", "Continue", "privacy policy"]) {
-      expect(
-        samples.some((sample) => sample.text.includes(text)),
-        `sampled "${text}"`,
-      ).toBe(true);
-    }
-    // Disabled controls are exempt, and are left out before pairs are merged so they cannot hide an enabled one.
-    const rows = summarize(samples.filter((sample) => !sample.disabled));
-    const failing = rows.filter((row) => row.ratio < 4.5);
-    expect(failing.length, `${mode} wizard\n${table(rows)}`).toBe(0);
-  });
-
-  it.each(MODES)("names every control, %s mode", async (mode) => {
-    const app = await openWizard(mode);
-    await using _screen = app.screen;
-    const unnamed = interactiveIn(dialog()!)
-      .filter((element) => accessibleName(element) === "")
-      .map((element) => element.outerHTML.slice(0, 200));
-    expect(unnamed).toEqual([]);
-  });
-
-  it("keeps the actions T3 decides: Continue, Add a computer and Close are enabled, the step tabs are not", async () => {
-    const app = await openWizard("light");
-    await using _screen = app.screen;
-    const byName = (name: string) =>
-      interactiveIn(dialog()!).find((element) => accessibleName(element).includes(name)) as
-        | HTMLButtonElement
-        | undefined;
-    expect(byName("Continue")?.disabled).toBe(false);
-    expect(byName("Add a computer")?.disabled).toBe(false);
-    expect(byName("Close")?.disabled).toBe(false);
-    for (const step of ["Connect, step 1", "Agents, step 2", "Projects, step 3"]) {
-      expect(byName(step)?.disabled, step).toBe(true);
-    }
-  });
-
-  it("keeps focus inside the dialog while tabbing and reaches Add a computer, the privacy link, Continue and Close", async () => {
-    const app = await openWizard("light");
-    await using _screen = app.screen;
-    const seen = await tabOrder(14);
-    expect(seen.length).toBeGreaterThan(3);
-    expect(
-      seen.every((element) => dialog()!.contains(element)),
-      "focus stayed in the dialog",
-    ).toBe(true);
-    const names = new Set(seen.map((element) => accessibleName(element)));
-    for (const expected of ["Add a computer", "privacy policy", "Continue", "Close"]) {
-      expect(
-        [...names].some((name) => name.includes(expected)),
-        `${expected} was reached; saw ${[...names].join(" | ")}`,
-      ).toBe(true);
-    }
-  });
-
-  it("closes with Escape or its Close button and lands on the home route", async () => {
-    const app = await openWizard("light");
-    await using _screen = app.screen;
-    const close = interactiveIn(dialog()!).find((element) => accessibleName(element) === "Close")!;
-    close.focus();
-    await userEvent.keyboard("{Enter}");
-    await expect.poll(() => dialog() === null, { timeout: 10_000 }).toBe(true);
-    await expect
-      .poll(() => app.router.state.location.pathname, { timeout: 10_000 })
-      .not.toBe("/welcome");
+      .element(page.getByRole("heading", { name: "Welcome to Aetheria" }), { timeout: 15_000 })
+      .toBeVisible();
+    expect(document.body.innerText).not.toContain("Welcome to T3 Code");
   });
 });
+
 
 const ROWS: readonly UpdateEverythingRow[] = [
   { environmentId: null, label: "This app", app: "this-app", skipped: null, providers: ["Codex"] },
