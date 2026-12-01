@@ -32,6 +32,7 @@ export type RecordRead =
   | { readonly ok: true; readonly record: GroupRecord }
   | { readonly ok: false; readonly code: "unsupported"; readonly reason: string };
 
+// @effect-diagnostics-next-line extendsNativeError:off -- thrown and caught inside this parser, never an Effect failure
 class Unsupported extends Error {}
 const refuse = (reason: string): never => {
   throw new Unsupported(reason);

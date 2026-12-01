@@ -685,6 +685,7 @@ export function createThreadIndex(options: ThreadIndexOptions): ThreadIndex {
       : undefined;
   };
 
+  // @effect-diagnostics-next-line extendsNativeError:off -- thrown and caught inside this function, never an Effect failure
   class Unsafe extends Error {}
   function mkdirChecked(): void {
     for (const dir of [stateRoot, directory]) {

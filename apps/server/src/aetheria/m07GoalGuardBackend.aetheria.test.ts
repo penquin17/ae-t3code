@@ -49,7 +49,7 @@ const layerSink = Layer.mock(EventSink.EventSinkV2)({
   latestSequence: () => Effect.succeed(0),
   stream: () => Stream.never,
 });
-const layerMcp = Layer.mock(McpProviderSessions)({ read: () => Effect.sync(() => undefined) });
+const layerMcp = Layer.mock(McpProviderSessions)({ read: () => Effect.undefined });
 const layerDelivery = Layer.mergeAll(
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({}),

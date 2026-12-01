@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - plain Node script: the package build and its tests run it directly.
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off extendsNativeError:off - plain Node script: the package build and its tests run it directly.
 // Turns tokens/aetheria.tokens.json, the one home of every value, into the files the web app consumes:
 //   aetheria.css  the --ae-* variables (dark values on :root.dark) and the mapping onto T3's variables
 //   names.ts      every emitted variable name, typed

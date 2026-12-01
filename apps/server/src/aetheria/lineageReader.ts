@@ -27,7 +27,8 @@ export const makeLineageReader = Effect.fn("makeLineageReader")(function* (
                 rootThreadId: String(shell.lineage.rootThreadId),
                 relationshipToParent,
                 sessionId: sessionOf(String(shell.id)),
-                closed: shell.archivedAt !== null && shell.archivedAt !== undefined,
+                // The active listing no longer types archivedAt; a shell that still carries a mark is read as closed.
+                closed: "archivedAt" in shell && shell.archivedAt != null,
               });
             }
             return { ok: true as const, threads: listed };

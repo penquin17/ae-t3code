@@ -30,9 +30,12 @@ export const NOT_ACCEPTED_TAGS: ReadonlySet<string> = new Set([
   "OrchestratorCommandPreviouslyRejectedError",
   "OrchestratorCommandIdConflictError",
   "OrchestratorSubagentThreadReadOnlyError",
+  "OrchestratorThreadMovedError",
   "OrchestratorThreadAboveModeLimitError",
+  "OrchestratorProviderSelectionBusyError",
   "OrchestratorRuntimeModeAboveCeilingError",
   "ThreadManagementProviderInstanceDisabledError",
+  "ThreadManagementWorktreeRestoreError",
 ]);
 
 const messageOf = (error: unknown): string =>

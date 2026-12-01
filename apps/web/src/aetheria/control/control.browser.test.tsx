@@ -1,4 +1,4 @@
-// @effect-diagnostics anyUnknownInErrorContext:off
+// @effect-diagnostics anyUnknownInErrorContext:off preferSchemaTaggedError:off
 // The control page in the real app (M10 Plan step 11, D14, C7) on the in-process fake environment. Boundary: real router, shell, T3 atoms and the page's own commands over a FAKE SOCKET whose client is
 // wrapped to record every call, answer `aetheria.*` as a scripted in-test model says, and carry a controllable change stream. This is NOT the real Backend: the real boundary is phase 2b / step 12.
 // The images under __screenshots__/ are evidence for a person to view; the assertions prove calls, words and layout.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalRandom:off tryCatchInEffectGen:off preferSchemaOverJson:off anyUnknownInErrorContext:off
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalRandom:off tryCatchInEffectGen:off preferSchemaOverJson:off anyUnknownInErrorContext:off globalJsonInEffect:off
 // (B9 probe: plain Node/JSON code at the carrier boundary; the production Backend rewrites this per the host's Effect conventions.)
 // AETHERIA B9 probe (M04 Plan step 11) — the XC-6 transport: a private request/reply route on T3's own loopback HTTP server, a sibling
 // of `/mcp`. It reuses McpSessionRegistry.resolve, the same bearer resolution `/mcp` uses for the credential T3 injects into Pi, and

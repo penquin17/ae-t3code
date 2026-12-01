@@ -46,7 +46,7 @@ const layerSupplies = Layer.mergeAll(
     latestSequence: () => Effect.succeed(0),
     stream: () => Stream.never,
   }),
-  Layer.mock(McpProviderSessions)({ read: () => Effect.sync(() => undefined) }),
+  Layer.mock(McpProviderSessions)({ read: () => Effect.undefined }),
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({}),
 );

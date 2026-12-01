@@ -315,6 +315,7 @@ async function verifyFile(
 }
 
 // No parameter property: outer Node tests load this source with type stripping only.
+// @effect-diagnostics-next-line extendsNativeError:off -- thrown and caught inside the store, never an Effect failure
 class StoreRefusal extends Error {
   readonly code: DeclareStoreCode;
   constructor(code: DeclareStoreCode, message: string) {

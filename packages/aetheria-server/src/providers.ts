@@ -8,9 +8,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AuthInteraction } from "@earendil-works/pi-ai";
-// The pi-ai that Pi's ModelRuntime uses is the copy nested under the coding agent (the top-level one is an older 0.85.1),
+// The pi-ai that Pi's ModelRuntime uses is the outer checkout's top-level copy (since Pi 1.7.0), at the coding agent's version,
 // so its registration hook is imported by relative path, as packages/aetheria-providers' pi-modules.ts does.
-import { registerBunOAuthFlows } from "../../../../../node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/bun-oauth.js";
+import { registerBunOAuthFlows } from "../../../../../node_modules/@earendil-works/pi-ai/dist/bun-oauth.js";
 
 import {
   SNAPSHOT_DESCRIBE_OPERATION,

@@ -44,7 +44,7 @@ describe("the delivery adapter's not-accepted set follows ThreadMessageIntake", 
       'case "ThreadManagementProviderInstanceDisabledError":',
       'case "ThreadManagementProviderInstanceDisabledError":\n    case "SomeNewPreCommitError":',
     );
-    expect(notAcceptedTagsOf(added)).toEqual([...upstream, "SomeNewPreCommitError"]);
+    expect([...notAcceptedTagsOf(added)!].sort()).toEqual([...upstream, "SomeNewPreCommitError"].sort());
     expect([...NOT_ACCEPTED_TAGS].sort()).not.toEqual([...notAcceptedTagsOf(added)!].sort());
     const renamed = real.replace(
       "OrchestratorCommandRejectedError",

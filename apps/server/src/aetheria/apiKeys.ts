@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off extendsNativeError:off
 // Plain Node on purpose: the Pi process imports this file outside any Effect runtime.
 // API-key state under the Aetheria state root, shared by the T3 server (which writes keys) and the Pi RPC
 // process (which reads the active key, appends usage and records exhausted limits). Node built-ins only, so

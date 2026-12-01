@@ -28,6 +28,7 @@ const supervisor = (
   generation: 1,
   lastFailure: null,
   retryAt: null,
+  refusedRouteIds: [],
   ...patch,
 });
 const live = { status: "live", hasSnapshot: true, generation: 4 } as const;

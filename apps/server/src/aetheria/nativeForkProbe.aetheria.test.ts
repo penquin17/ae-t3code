@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDateInEffect:off
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDateInEffect:off processEnvInEffect:off
 // AETHERIA M06 native-fork probe: the real Pi adapter forkThread over installed Pi 1.5.0 (faux provider, no model) keeps the custom
 // entries before the fork point, drops those after it, and leaves the parent file untouched. The real CommandPolicy picks native_fork.
 // Not shown: the Orchestrator, ThreadForkService or projections, a real model, a latest-turn, uncaptured-turn or subagent fork.
@@ -364,6 +364,7 @@ describe("T3's native Pi fork carries Pi custom entries at the fork prefix", () 
               capabilities: yield* adapter.getCapabilities(),
               sameProvider: true,
               hasStrongNativeSource: source.nativeThreadRef?.strength === "strong",
+              hasNativeTurnBoundary: true,
               sourceRunStatus: "completed",
               fromSpecificTurn: true,
               sourceBusy: false,

@@ -1,4 +1,4 @@
-// @effect-diagnostics anyUnknownInErrorContext:off
+// @effect-diagnostics anyUnknownInErrorContext:off preferSchemaTaggedError:off
 // The deliverables page in the real app (M10 Plan step 16, D7/D9–D13, C5) on the in-process fake environment. Boundary: real router, shell, T3 atoms and the page's own RPC commands over a FAKE SOCKET
 // whose client is wrapped to record every call and answer `aetheria.deliverables.*` as the test says; the download is the page's real fetcher over a SPIED `fetch` and a stubbed prepared connection
 // (Bearer, or none). This is NOT the real Backend or route (step 14's tests, then step 17's native run), and not a separate-host download (steps 21 and 25). The images are for a person to view.

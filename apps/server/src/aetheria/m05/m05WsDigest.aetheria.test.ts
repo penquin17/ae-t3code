@@ -31,6 +31,14 @@ import * as PeerLinks from "../../peer/PeerLinks.ts";
 import * as ServerBrowser from "../../preview/ServerBrowser.ts";
 import * as PullRequestReviewGuideService from "../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../pullRequest/PullRequestService.ts";
+import * as ProviderMaintenanceRunner from "../../provider/providerMaintenanceRunner.ts";
+import * as NpmRelease from "../../cloud/npmRelease.ts";
+import * as IssueService from "../../issue/IssueService.ts";
+import * as ThreadIssueService from "../../orchestration-v2/ThreadIssueService.ts";
+import * as IssueTrackerConnections from "../../issue/IssueTrackerConnections.ts";
+import * as PeerThreadRelay from "../../peer/PeerThreadRelay.ts";
+import * as PeerClientPairing from "../../peer/PeerClientPairing.ts";
+import * as ThreadHandoff from "../../peer/handoff/ThreadHandoff.ts";
 import * as Ws from "../../ws.ts";
 import { layerFromBackend } from "../backendComposition.ts";
 import { EXPECTED_BACKEND_DIGEST_QUERY } from "../backendDigest.ts";
@@ -51,6 +59,14 @@ const collaborators = Layer.mergeAll(
   Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+  Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
+  Layer.mock(NpmRelease.NpmRelease)({}),
+  Layer.mock(IssueService.IssueService)({}),
+  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+  Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
+  Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
+  Layer.mock(PeerClientPairing.PeerClientPairing)({}),
+  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
   Layer.succeed(SqlClient.SqlClient, {} as never),
 );
 

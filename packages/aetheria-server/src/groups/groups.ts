@@ -343,6 +343,7 @@ const EMPTY: GroupsRecord = Object.freeze({
   names: Object.freeze([]),
 }) as unknown as GroupsRecord;
 
+// @effect-diagnostics-next-line extendsNativeError:off -- thrown and caught inside the store, never an Effect failure
 class Unusable extends Error {}
 
 export function createGroupsStore(options: GroupsStoreOptions): GroupsStore {

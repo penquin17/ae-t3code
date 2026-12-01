@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off effectTryWithoutCatch:off
 import * as NodeFS from "node:fs";
 import {
   ApiKeyModelId,

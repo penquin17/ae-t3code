@@ -9,7 +9,7 @@
     }
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
@@ -67,7 +67,7 @@
     "@aetheria/providers": {
       "archive": "artifacts/aetheria-providers-0.1.0.tgz",
       "version": "0.1.0",
-      "stamp": "sha256:d669ef09f6a8f9cb2537aede56913a38e06ca8ed06e9cc2a84c7864eed8e0c8c"
+      "stamp": "sha256:7c31af1b2e7a5e13e9a2eef553cdcfdc1276285ad3019b05ccfaab466196e1b1"
     },
     "@aetheria/workflows": {
       "archive": "artifacts/aetheria-workflows-0.1.0.tgz",

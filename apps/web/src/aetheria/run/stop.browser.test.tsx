@@ -1,4 +1,4 @@
-// @effect-diagnostics anyUnknownInErrorContext:off
+// @effect-diagnostics anyUnknownInErrorContext:off preferSchemaTaggedError:off
 // The Stop button in the real app (IP-43) on the in-process fake environment: it sends exactly one Aetheria tree Stop and never T3's cascading Stop, whatever the reply.
 // Boundary: real router, shell, ChatView and T3 atoms over a fake socket whose client is wrapped to record every call and to answer `aetheria.children.*` as the test says; no backend.
 // The `thread.stop` shortcut shares the button's function (stop.mount.test.ts); the fake config binds no shortcut, so it is not pressed here.

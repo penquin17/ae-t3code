@@ -43,15 +43,17 @@ describe("probe 4 (fork half): typed /goal ingress and the fork observation poin
 
   it("gates T3's native /goal handling to codex and claude in both the Orchestrator and the turn start: for a Pi thread the command is ordinary text", () => {
     const orchestrator = source("orchestration-v2/Orchestrator.ts");
+    // Opencode and Antigravity join only when their adapter reports native goals; Pi reports none.
     expect(orchestrator).toMatch(
       /return driver === "codex" \|\| driver === "claudeAgent" \? driver : undefined;/,
     );
+    expect(orchestrator).toMatch(/if \(driver === "opencode" \|\| driver === "antigravity"\) \{/);
     expect(orchestrator).toMatch(
       /\(yield\* goalDriverFor\(command, modelSelection\.instanceId\)\) === undefined\s*\?\s*null/,
     );
     const start = source("orchestration-v2/ProviderTurnStartService.ts");
     expect(start).toMatch(
-      /const goalDriver = session\.driver === "codex" \|\| session\.driver === "claudeAgent";/,
+      /const goalDriver =\s*session\.driver === "codex" \|\|\s*session\.driver === "claudeAgent" \|\|\s*session\.providerSession\.capabilities\.turns\.supportsNativeGoals === true;/,
     );
   });
 

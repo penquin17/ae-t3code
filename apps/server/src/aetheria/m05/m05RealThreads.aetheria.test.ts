@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalRandom:off globalDateInEffect:off tryCatchInEffectGen:off preferSchemaOverJson:off anyUnknownInErrorContext:off
+// @effect-diagnostics nodeBuiltinImport:off layerMergeAllWithDependencies:off globalTimers:off globalRandom:off globalDateInEffect:off tryCatchInEffectGen:off preferSchemaOverJson:off anyUnknownInErrorContext:off
 /* oxlint-disable t3code/no-real-time-wait-in-tests, t3code/no-manual-effect-runtime-in-tests, t3code/no-test-timeout-or-unreasoned-skip, t3code/no-polling-loop-in-tests, t3code/no-low-value-comments -- Real T3 services: the Backend's index is fed by T3's event stream on a background fiber and a long-wait reply is a repollable token, so milestones are awaited by polling; the header and dividers carry the boundary and limits this evidence must state. */
 // AETHERIA M05 Plan step 26 / step 29, fork-side cases 1, 2, 4, 6 and 7 — the REAL archive children service (the installed orchestration archive, through the fork's
 // `createOrchestrationFactory`, the Backend service, M03's identity store and the production XC-6 core) over T3's REAL thread services.

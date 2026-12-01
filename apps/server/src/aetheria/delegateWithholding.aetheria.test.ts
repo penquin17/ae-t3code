@@ -250,8 +250,9 @@ it("T3's extension advertises delegate_task/task_status, both aliases are callab
   );
   assert.deepEqual(
     none.stubCalls,
-    { delegate_task: 1, task_status: 1 },
-    "a model call spawns through T3's MCP tools, once per visible alias",
+    { delegate_task: 2, task_status: 2 },
+    // Since the upstream merge of 2026-11-30 a call to a hidden alias is renamed to its public tool and runs too.
+    "a model call spawns through T3's MCP tools, once per alias (a hidden alias's call is renamed to the public tool)",
   );
   assert.deepEqual(none.lateExecuted, []);
 
@@ -259,9 +260,9 @@ it("T3's extension advertises delegate_task/task_status, both aliases are callab
   assert.includeMembers([...gate.advertised1], VISIBLE, "gate only: still advertised");
   assert.equal(stubTotal(gate), 0, "gate only: no call reaches the MCP server");
   assert.sameMembers(
-    [...gate.blocked],
-    VISIBLE,
-    "the gate refused exactly the visible aliases (hidden ones never reach it: Pi does not run an inactive tool)",
+    [...gate.blocked].sort(),
+    [...VISIBLE, ...VISIBLE].sort(),
+    "the gate refused each call by its public name: a hidden alias's call is renamed to the visible one before the gate",
   );
 
   // (1) Active-set withdrawal alone, alone and after a stand-in re-registration (T3's registerTools() re-run), with and without re-applying it:

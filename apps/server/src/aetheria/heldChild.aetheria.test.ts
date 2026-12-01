@@ -397,7 +397,11 @@ it.effect(
         yield* worker.drain();
         const startedForChild = script.log.started.filter((turn) => turn.threadId === held.child);
         assert.lengthOf(startedForChild, 1);
-        assert.equal(startedForChild[0]?.message.text, "the held task");
+        // T3 opens an agent-sent message with a note naming the sending thread; the task follows it unchanged.
+        assert.match(
+          startedForChild[0]?.message.text ?? "",
+          /^\[T3 Code: the agent in T3 thread "[^"]+" sent this message, not the user\.\]\n\nthe held task$/,
+        );
         // The release did not open a second session for the child (the live session was reused).
         assert.equal(
           script.log.opened.length,

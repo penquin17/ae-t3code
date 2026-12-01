@@ -52,6 +52,8 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
+// A browser user's sender, as ws.ts passes it: this probe sends messages, not provider changes.
+const USER_SENDER = { managesProviders: false } as const;
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
@@ -356,7 +358,7 @@ const probe = (scenario: Scenario) =>
                 Stream.runDrain,
                 Effect.forkScoped,
               );
-        const first = yield* dispatchCommand(command);
+        const first = yield* dispatchCommand(command, USER_SENDER);
         if (scenario === "stop-window") {
           // The window itself: the provider has not stopped the turn, so a plain send queues behind it and nothing reached the provider.
           const inWindow = (yield* orchestrator.getThreadProjection(target)).runs.filter(
@@ -419,7 +421,7 @@ const probe = (scenario: Scenario) =>
           ...command,
           commandId: CommandId.make(`${command.commandId}${REPEAT_COMMAND_ID_SUFFIX}`),
         };
-        const repeated = yield* dispatchCommand(repeatCommand);
+        const repeated = yield* dispatchCommand(repeatCommand, USER_SENDER);
         yield* worker.drain();
         assert.isTrue((repeated as { replayed?: true }).replayed === true);
         assert.equal(repeated.sequence, first.sequence);
@@ -437,11 +439,14 @@ const probe = (scenario: Scenario) =>
         assert.deepEqual(providerCalls(), callsAfterFirst);
 
         // The same commandId with a regenerated messageId and text (a retry that rebuilt its message) is also the original, not a new input.
-        const rebuilt = yield* dispatchCommand({
-          ...command,
-          messageId: MessageId.make(`${command.messageId}:rebuilt`),
-          text: `${command.text} (again)`,
-        });
+        const rebuilt = yield* dispatchCommand(
+          {
+            ...command,
+            messageId: MessageId.make(`${command.messageId}:rebuilt`),
+            text: `${command.text} (again)`,
+          },
+          USER_SENDER,
+        );
         yield* worker.drain();
         assert.isTrue((rebuilt as { replayed?: true }).replayed === true);
         assert.deepEqual(yield* inspect(command, bystander), afterFirst);
@@ -452,7 +457,7 @@ const probe = (scenario: Scenario) =>
         assert.lengthOf(rebuiltMessages, 0);
 
         // The same commandId aimed at another thread is refused, with no effect on either thread.
-        const misdirected = yield* dispatchCommand({ ...command, threadId: bystander }).pipe(
+        const misdirected = yield* dispatchCommand({ ...command, threadId: bystander }, USER_SENDER).pipe(
           Effect.flip,
         );
         assert.equal((misdirected as { _tag: string })._tag, "OrchestratorCommandIdConflictError");

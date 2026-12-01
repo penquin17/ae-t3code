@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalRandom:off tryCatchInEffectGen:off preferSchemaOverJson:off anyUnknownInErrorContext:off
+// @effect-diagnostics globalTimers:off globalRandom:off tryCatchInEffectGen:off preferSchemaOverJson:off anyUnknownInErrorContext:off extendsNativeError:off
 // AETHERIA M10 Plan step 7 (D3, D4, R3, XC-22; IP-47 to IP-49) — the handlers behind `aetheria.groups.read` and `aetheria.groups.apply`: the client's two calls on the Backend's ONE session-group
 // store (`@t3tools/aetheria-server` groups/), whose five-operation union arrives in one body.
 //

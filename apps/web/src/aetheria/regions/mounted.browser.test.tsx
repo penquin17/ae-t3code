@@ -1,4 +1,4 @@
-// @effect-diagnostics anyUnknownInErrorContext:off
+// @effect-diagnostics anyUnknownInErrorContext:off preferSchemaTaggedError:off
 // AETHERIA M10 step 24 (D17, XC-7, XC-19): the regions the REAL mounted Aetheria routes register, against the manifest. Boundary: real router, shell, T3 atoms and every Aetheria page over a FAKE SOCKET whose
 // client is wrapped to record each call and answer `aetheria.*` (the region report is answered as accepted); no Backend runs, so what the Backend stores for a report is step 23's own test. What this
 // proves: the union of regions registered across the routes equals the manifest (a missing and an extra region both fail), only declared value fields are queryable, nothing a person wrote reaches a

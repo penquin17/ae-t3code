@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalRandom:off tryCatchInEffectGen:off preferSchemaOverJson:off anyUnknownInErrorContext:off globalDate:off
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalRandom:off tryCatchInEffectGen:off preferSchemaOverJson:off anyUnknownInErrorContext:off globalDate:off extendsNativeError:off
 // AETHERIA M10 Plan step 14 (D7, D11, D12, R3, R8, XC-20; IP-50) — the authenticated download route: `GET /api/aetheria/deliverables/<id>[?semantics=current|as-delivered][&root=<rootThreadId>]`.
 // It replaces T3's asset URLs for delivered files (disabled by step 15: a credential in the path, no authentication, absolute media escapes).
 //

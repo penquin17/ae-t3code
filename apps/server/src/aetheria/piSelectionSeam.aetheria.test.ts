@@ -35,7 +35,7 @@ const doubles = Layer.mergeAll(
     latestSequence: () => Effect.succeed(0),
     stream: () => Stream.never,
   }),
-  Layer.mock(McpProviderSessions)({ read: () => Effect.sync(() => undefined) }),
+  Layer.mock(McpProviderSessions)({ read: () => Effect.undefined }),
   // M06 step 13: the Backend layer needs T3's delivery services (server.ts IP-23).
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({}),

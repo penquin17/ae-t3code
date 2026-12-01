@@ -25,6 +25,7 @@ const supervisor = (patch: Partial<SupervisorConnectionState>): SupervisorConnec
   generation: 3,
   lastFailure: null,
   retryAt: null,
+  refusedRouteIds: [],
   ...patch,
 });
 

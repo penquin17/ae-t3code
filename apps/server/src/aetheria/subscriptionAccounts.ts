@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics nodeBuiltinImport:off extendsNativeError:off
 // The single Backend owner serializes mutations by keeping each metadata read-modify-replace synchronous.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

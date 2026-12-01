@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off effectSucceedWithVoid:off globalConsoleInEffect:off
+// @effect-diagnostics nodeBuiltinImport:off effectSucceedWithVoid:off globalConsoleInEffect:off processEnvInEffect:off
 // AETHERIA M06 Stop probe: the real adapter drives the installed Pi 1.5.0 (faux provider, no model) running a tool
 // (tests/human-control/probes/stop/stop-signal-tool.mjs) that only waits on its execute signal and logs what it sees.
 // "t3-stop" sends interruptTurn as T3's Stop does (requestRuntimeRestart: true); "abort-rpc" sends only the abort RPC.
@@ -276,7 +276,7 @@ const runScenario = (mode: Observation["mode"]) =>
           // The scope has closed: the adapter owned Pi's process and must have reaped it.
           const gone =
             piPid === null
-              ? yield* Effect.succeed(undefined)
+              ? yield* Effect.undefined
               : yield* until(() => (processAlive(piPid) ? undefined : true), 10_000);
           const terminal = events.find((event) => event.type === "turn.terminal");
           return {

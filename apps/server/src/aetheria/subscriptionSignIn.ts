@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics nodeBuiltinImport:off preferSchemaTaggedError:off
 import {
   SubscriptionAccountsError,
   type SubscriptionSignInView,

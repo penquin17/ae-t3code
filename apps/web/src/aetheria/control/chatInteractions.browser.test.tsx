@@ -1,4 +1,4 @@
-// @effect-diagnostics anyUnknownInErrorContext:off
+// @effect-diagnostics anyUnknownInErrorContext:off preferSchemaTaggedError:off
 // The open requests in the chat, above the message box, on the real thread route over the in-process fake environment. Boundary: real router, shell, T3 atoms and the cards' own commands over a FAKE SOCKET
 // whose client records every call, answers `aetheria.*` as a scripted in-test model says and carries a controllable change stream. This is NOT the real Backend. The images under __screenshots__/ are evidence
 // for a person to view; the assertions prove calls, words and layout.

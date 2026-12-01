@@ -37,6 +37,7 @@ const supervisor: SupervisorConnectionState = {
   generation: 1,
   lastFailure: null,
   retryAt: null,
+  refusedRouteIds: [],
 };
 
 /** A connected controller whose view the test reads, listening to call refusals the way the hook does. */
